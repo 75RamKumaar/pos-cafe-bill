@@ -10,7 +10,12 @@
   </div>
 </div>
 
-<div class="grid" style="grid-template-columns:2fr 1fr;gap:20px;align-items:start;">
+<style>
+@media (max-width: 900px) {
+  .staff-layout-grid { grid-template-columns: 1fr !important; }
+}
+</style>
+<div class="grid staff-layout-grid" style="grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:20px;align-items:start;">
   <!-- Staff List -->
   <div class="card">
     <div class="row" style="padding-top:0;">

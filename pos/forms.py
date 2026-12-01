@@ -33,15 +33,60 @@ MAX_IMAGE_DIMENSION = 800
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
 
+class ValidatedImageField(forms.ImageField):
+    """ImageField that rejects unsupported extensions and oversized files before Pillow decoding."""
+
+    default_error_messages = {
+        **forms.ImageField.default_error_messages,
+        "invalid_image": "Upload a valid image file.",
+    }
+
+    def to_python(self, data):
+        if data and isinstance(data, UploadedFile):
+            if hasattr(data, "seek"):
+                data.seek(0)
+            if hasattr(data, "file") and hasattr(data.file, "seek"):
+                data.file.seek(0)
+            name = getattr(data, "name", "")
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in ALLOWED_IMAGE_EXTENSIONS:
+                raise forms.ValidationError(
+                    f"Unsupported file extension '{ext}'. Allowed extensions are: {', '.join(sorted(ALLOWED_IMAGE_EXTENSIONS))}."
+                )
+            if data.size > MAX_IMAGE_SIZE:
+                raise forms.ValidationError("Image files must be 3 MB or smaller.")
+        try:
+            return super().to_python(data)
+        finally:
+            if data:
+                if hasattr(data, "seek"):
+                    try:
+                        data.seek(0)
+                    except OSError:
+                        pass
+                if hasattr(data, "file") and hasattr(data.file, "seek"):
+                    try:
+                        data.file.seek(0)
+                    except OSError:
+                        pass
+
+
 class ModifierForm(forms.ModelForm):
     price_delta = forms.DecimalField(
         max_digits=10,
         decimal_places=2,
         required=False,
         initial=Decimal("0.00"),
-        label="Price Delta (₹)",
+        label="Price Delta",
         help_text="Additional price (positive) or discount (negative) applied to item.",
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .models import BusinessSettings
+
+        sym = BusinessSettings.current().currency_symbol
+        self.fields["price_delta"].label = f"Price Delta ({sym})"
 
     class Meta:
         model = Modifier
@@ -124,6 +169,12 @@ class MenuItemForm(forms.ModelForm):
             "is_favorite": forms.CheckboxInput(attrs={"style": "width:20px;height:20px;min-height:20px;cursor:pointer"}),
             "is_active": forms.CheckboxInput(attrs={"style": "width:20px;height:20px;min-height:20px;cursor:pointer"}),
         }
+        help_texts = {
+            "shortcut_key": "Letters and numbers only (e.g. T1 or ESP). Must be unique among active items.",
+        }
+        field_classes = {
+            "image": ValidatedImageField,
+        }
 
     def clean_name(self):
         name = self.cleaned_data["name"].strip()
@@ -194,9 +245,18 @@ class MenuItemForm(forms.ModelForm):
         return image
 
     def save(self, commit=True):
+        old_image_name = ""
+        if self.instance.pk:
+            old_image_name = (
+                Product.objects.filter(pk=self.instance.pk)
+                .values_list("image", flat=True)
+                .first()
+                or ""
+            )
+        storage = self.instance.image.storage
         instance = super().save(commit=False)
         uploaded_image = self.files.get("image")
-        if uploaded_image:
+        if uploaded_image and uploaded_image == self.cleaned_data.get("image"):
             uploaded_image.file.seek(0)
             with Image.open(uploaded_image.file) as opened_image:
                 image_format = opened_image.format or "PNG"
@@ -222,6 +282,12 @@ class MenuItemForm(forms.ModelForm):
 
         if commit:
             instance.save()
+            new_image_name = instance.image.name if instance.image else ""
+            if old_image_name and old_image_name != new_image_name:
+                try:
+                    storage.delete(old_image_name)
+                except OSError:
+                    pass
         return instance
 
 
@@ -231,9 +297,16 @@ class CustomerForm(forms.ModelForm):
         max_digits=10,
         decimal_places=2,
         required=False,
-        label="Credit Limit (₹)",
+        label="Credit Limit",
         help_text="Maximum allowed khata balance. Leave blank for no limit.",
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .models import BusinessSettings
+
+        sym = BusinessSettings.current().currency_symbol
+        self.fields["credit_limit"].label = f"Credit Limit ({sym})"
 
     class Meta:
         model = Customer
@@ -277,7 +350,7 @@ class ExpenseForm(forms.ModelForm):
         widget=forms.TextInput(attrs={"placeholder": "e.g. Supplies, Utilities"}),
         help_text="Leave category blank to add a new category with this name.",
     )
-    receipt_image = forms.FileField(
+    receipt_image = ValidatedImageField(
         required=False,
         label="Receipt Image (Optional)",
         help_text="Upload receipt image (JPG, PNG, WebP, GIF up to 3MB).",
@@ -377,6 +450,15 @@ class ExpenseForm(forms.ModelForm):
         return cleaned_data
 
     def save(self, commit=True):
+        old_receipt_name = ""
+        if self.instance.pk:
+            old_receipt_name = (
+                Expense.objects.filter(pk=self.instance.pk)
+                .values_list("receipt_image", flat=True)
+                .first()
+                or ""
+            )
+        storage = self.instance.receipt_image.storage
         instance = super().save(commit=False)
         uploaded_image = self.files.get("receipt_image")
         if uploaded_image and uploaded_image in self.cleaned_data.values():
@@ -405,6 +487,12 @@ class ExpenseForm(forms.ModelForm):
 
         if commit:
             instance.save()
+            new_receipt_name = instance.receipt_image.name if instance.receipt_image else ""
+            if old_receipt_name and old_receipt_name != new_receipt_name:
+                try:
+                    storage.delete(old_receipt_name)
+                except OSError:
+                    pass
         return instance
 
 
@@ -806,9 +894,16 @@ class StockItemForm(forms.ModelForm):
         max_digits=10,
         decimal_places=2,
         initial=Decimal("0.00"),
-        label="Cost Per Unit (₹)",
+        label="Cost Per Unit",
         widget=forms.NumberInput(attrs={"step": "0.01", "placeholder": "0.00"}),
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .models import BusinessSettings
+
+        sym = BusinessSettings.current().currency_symbol
+        self.fields["cost_per_unit"].label = f"Cost Per Unit ({sym})"
 
     class Meta:
         model = StockItem

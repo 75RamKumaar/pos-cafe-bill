@@ -11,35 +11,37 @@
 
 <div class="card" style="margin-bottom: 20px;">
   <form method="get" class="actions" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
-    <select name="user" style="min-width:140px;">
+    <select name="user" aria-label="Filter by user" style="min-width:140px;">
       <option value="">All Users</option>
       {% for u in users %}
         <option value="{{ u.username }}"{% if selected_user == u.username or selected_user == u.id|stringformat:"s" %} selected{% endif %}>{{ u.username }}</option>
       {% endfor %}
     </select>
 
-    <select name="action" style="min-width:140px;">
+    <select name="action" aria-label="Filter by action" style="min-width:140px;">
       <option value="">All Actions</option>
       {% for act in actions %}
         <option value="{{ act }}"{% if selected_action == act %} selected{% endif %}>{{ act }}</option>
       {% endfor %}
     </select>
 
-    <select name="model" style="min-width:140px;">
+    <select name="model" aria-label="Filter by model" style="min-width:140px;">
       <option value="">All Models</option>
       {% for m in models %}
         <option value="{{ m }}"{% if selected_model == m %} selected{% endif %}>{{ m }}</option>
       {% endfor %}
     </select>
 
-    <div style="display:flex; align-items:center; gap:6px;">
-      <input type="date" name="from_date" value="{{ from_date }}" title="From Date">
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+      <input type="date" name="from_date" value="{{ from_date }}" title="From Date" aria-label="From date">
       <span class="muted">to</span>
-      <input type="date" name="to_date" value="{{ to_date }}" title="To Date">
+      <input type="date" name="to_date" value="{{ to_date }}" title="To Date" aria-label="To date">
     </div>
 
     <button type="submit" class="btn btn-primary">Filter</button>
+    {% if selected_user or selected_action or selected_model or from_date or to_date %}
     <a class="btn btn-outline" href="{% url 'audit_logs' %}">Clear</a>
+    {% endif %}
   </form>
 </div>
 

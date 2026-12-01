@@ -11,32 +11,34 @@
 </div>
 
 <div class="grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:16px; margin-bottom:20px;">
-  <div class="card stat"><span class="stat-label">Today's Expenses</span><h2 class="stat-value">₹{{ today_total|floatformat:2 }}</h2></div>
-  <div class="card stat"><span class="stat-label">This Month's Expenses</span><h2 class="stat-value">₹{{ month_total|floatformat:2 }}</h2></div>
-  <div class="card stat"><span class="stat-label">Total Expenses</span><h2 class="stat-value">₹{{ all_total|floatformat:2 }}</h2></div>
-  <div class="card stat"><span class="stat-label">Filtered Expenses</span><h2 class="stat-value">₹{{ filtered_total|floatformat:2 }}</h2></div>
+  <div class="card stat"><span class="stat-label">Today's Expenses</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ today_total|floatformat:2 }}</h2></div>
+  <div class="card stat"><span class="stat-label">This Month's Expenses</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ month_total|floatformat:2 }}</h2></div>
+  <div class="card stat"><span class="stat-label">Total Expenses</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ all_total|floatformat:2 }}</h2></div>
+  <div class="card stat"><span class="stat-label">Filtered Expenses</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ filtered_total|floatformat:2 }}</h2></div>
 </div>
 
 <div class="card" style="margin-bottom:20px;">
   <form method="get" class="actions" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
-    <input type="search" name="q" value="{{ query }}" placeholder="Search expenses">
-    <select name="category">
+    <input type="search" name="q" value="{{ query }}" placeholder="Search expenses" aria-label="Search expenses">
+    <select name="category" aria-label="Filter by category">
       <option value="">All categories</option>
       {% for cat in categories %}
         <option value="{{ cat.name }}"{% if selected_category == cat.name or selected_category == cat.id|stringformat:"s" %} selected{% endif %}>{{ cat.name }}</option>
       {% endfor %}
     </select>
-    <input type="date" name="date" value="{{ selected_date }}" title="Filter by date">
-    <input type="month" name="month" value="{{ selected_month }}" title="Filter by month">
+    <input type="date" name="date" value="{{ selected_date }}" title="Filter by date" aria-label="Filter by date">
+    <input type="month" name="month" value="{{ selected_month }}" title="Filter by month" aria-label="Filter by month">
     <button type="submit" class="btn btn-primary">Filter</button>
+    {% if query or selected_category or selected_date or selected_month %}
     <a class="btn btn-outline" href="{% url 'expenses' %}">Clear</a>
+    {% endif %}
   </form>
 </div>
 
 <div class="card" style="margin-bottom:20px;">
   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
     <h3 style="margin:0;">Category Breakdown (Filtered Set)</h3>
-    <span class="muted">Filtered Total: <b>₹{{ filtered_total|floatformat:2 }}</b></span>
+    <span class="muted">Filtered Total: <b>{{ business_settings.currency_symbol }}{{ filtered_total|floatformat:2 }}</b></span>
   </div>
   {% if category_breakdown %}
   <div class="table-wrap">
@@ -54,7 +56,7 @@
         <tr>
           <td><b>{{ cat_stat.name }}</b></td>
           <td style="text-align:center;">{{ cat_stat.count }}</td>
-          <td style="text-align:right;"><b>₹{{ cat_stat.total|floatformat:2 }}</b></td>
+          <td style="text-align:right;"><b>{{ business_settings.currency_symbol }}{{ cat_stat.total|floatformat:2 }}</b></td>
           <td style="text-align:right;" class="muted">{{ cat_stat.percentage }}%</td>
         </tr>
         {% endfor %}
@@ -93,7 +95,7 @@
             {% endif %}
           </td>
           <td>{{ expense.category }}</td>
-          <td><b>₹{{ expense.amount|floatformat:2 }}</b></td>
+          <td><b>{{ business_settings.currency_symbol }}{{ expense.amount|floatformat:2 }}</b></td>
           <td>
             {{ expense.get_payment_method_display|default:expense.payment_method }}
             {% if expense.paid_from_drawer %}<small class="muted"> (Drawer)</small>{% endif %}
@@ -101,7 +103,7 @@
           <td>
             <div class="actions">
               <a class="btn btn-outline" href="{% url 'expense_edit' expense.id %}">Edit</a>
-              <form method="post" action="{% url 'expense_delete' expense.id %}" onsubmit="return confirm('Delete this expense?');">
+              <form method="post" action="{% url 'expense_delete' expense.id %}" data-confirm="Delete '{{ expense.display_title }}'?" data-confirm-title="Delete expense?" data-confirm-ok="Delete">
                 {% csrf_token %}
                 <button class="btn-danger" type="submit">Delete</button>
               </form>

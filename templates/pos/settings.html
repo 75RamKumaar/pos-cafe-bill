@@ -200,7 +200,7 @@ async function runTestPrint() {
 </div>
 
 <div class="card" style="max-width:760px;margin-top:20px;">
-  <div class="row"><span class="muted">Timezone</span><b>Asia/Kolkata</b></div>
-  <div class="row"><span class="muted">Data storage</span><b>Local SQLite database</b></div>
+  <div class="row"><span class="muted">Timezone</span><b>{{ timezone_name|default:"Asia/Kolkata" }}</b></div>
+  <div class="row"><span class="muted">Data storage</span><b>{{ db_engine|default:"Local SQLite database" }}</b></div>
 </div>
 {% endblock %}

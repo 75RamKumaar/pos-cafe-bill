@@ -67,6 +67,12 @@
     color: var(--danger);
     border: 1px solid var(--danger);
 }
+@media (max-width: 720px) {
+    .closed-recon-grid {
+        grid-template-columns: 1fr !important;
+    }
+}
+
 @media print {
     body { background: #fff !important; }
     .no-print, .sidebar, .topbar, .mobile-bar, .messages { display: none !important; }
@@ -95,7 +101,7 @@
         <div class="actions no-print">
             <button type="button" class="btn btn-outline" onclick="window.print()">Print Report</button>
             {% if not is_open and is_owner %}
-            <form method="post" action="{% url 'shift_reopen' shift.id %}" onsubmit="return confirm('Reopen this closed shift? This will be audit-logged.')" style="margin:0;">
+            <form method="post" action="{% url 'shift_reopen' shift.id %}" data-confirm="Reopen this closed shift? This will be audit-logged." data-confirm-title="Reopen closed shift?" data-confirm-ok="Reopen Shift" style="margin:0;">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-danger">Reopen Shift</button>
             </form>
@@ -110,28 +116,28 @@
     <div class="cash-reconciliation-grid">
         <div class="recon-card">
             <span class="recon-label">Opening Cash</span>
-            <span class="recon-value">₹{{ opening_cash|floatformat:2 }}</span>
+            <span class="recon-value">{{ business_settings.currency_symbol }}{{ opening_cash|floatformat:2 }}</span>
             <small class="muted" style="font-size:11px;margin-top:4px;">Float in drawer</small>
         </div>
         <div class="recon-card">
             <span class="recon-label">(+) Cash Sales</span>
-            <span class="recon-value" style="color:var(--success);">+ ₹{{ cash_sales|floatformat:2 }}</span>
+            <span class="recon-value" style="color:var(--success);">+ {{ business_settings.currency_symbol }}{{ cash_sales|floatformat:2 }}</span>
             <small class="muted" style="font-size:11px;margin-top:4px;">Cash & split-cash</small>
         </div>
         <div class="recon-card">
             <span class="recon-label">(+) Khata Collections</span>
-            <span class="recon-value" style="color:var(--success);">+ ₹{{ cash_khata|floatformat:2 }}</span>
+            <span class="recon-value" style="color:var(--success);">+ {{ business_settings.currency_symbol }}{{ cash_khata|floatformat:2 }}</span>
             <small class="muted" style="font-size:11px;margin-top:4px;">Cash assumed</small>
         </div>
         <div class="recon-card">
             <span class="recon-label">(-) Drawer Expenses</span>
-            <span class="recon-value" style="color:var(--danger);">- ₹{{ drawer_expenses|floatformat:2 }}</span>
+            <span class="recon-value" style="color:var(--danger);">- {{ business_settings.currency_symbol }}{{ drawer_expenses|floatformat:2 }}</span>
             <small class="muted" style="font-size:11px;margin-top:4px;">Paid from drawer</small>
         </div>
         <div class="recon-card highlight" style="grid-column: 1 / -1;">
             <span class="recon-label">(=) Expected Cash in Drawer</span>
-            <span class="recon-value brand" id="expectedCashVal" data-amount="{{ expected_cash }}">₹{{ expected_cash|floatformat:2 }}</span>
-            <small class="muted" style="font-size:12px;margin-top:4px;">Calculated as: Opening (₹{{ opening_cash|floatformat:2 }}) + Cash Sales (₹{{ cash_sales|floatformat:2 }}) + Khata Collections (₹{{ cash_khata|floatformat:2 }}) - Drawer Expenses (₹{{ drawer_expenses|floatformat:2 }})</small>
+            <span class="recon-value brand" id="expectedCashVal" data-amount="{{ expected_cash }}">{{ business_settings.currency_symbol }}{{ expected_cash|floatformat:2 }}</span>
+            <small class="muted" style="font-size:12px;margin-top:4px;">Calculated as: Opening ({{ business_settings.currency_symbol }}{{ opening_cash|floatformat:2 }}) + Cash Sales ({{ business_settings.currency_symbol }}{{ cash_sales|floatformat:2 }}) + Khata Collections ({{ business_settings.currency_symbol }}{{ cash_khata|floatformat:2 }}) - Drawer Expenses ({{ business_settings.currency_symbol }}{{ drawer_expenses|floatformat:2 }})</small>
         </div>
     </div>
 
@@ -145,10 +151,10 @@
             {% csrf_token %}
             <div class="field" style="margin-bottom:20px;">
                 <label class="field-label" for="countedCashInput" style="font-size:14px;font-weight:800;margin-bottom:8px;">
-                    Counted Physical Cash (₹) <span style="color:var(--brand);">*</span>
+                    Counted Physical Cash ({{ business_settings.currency_symbol }}) <span style="color:var(--brand);">*</span>
                 </label>
                 <div style="position:relative;">
-                    <span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);font-weight:900;font-size:18px;color:var(--muted);">₹</span>
+                    <span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);font-weight:900;font-size:18px;color:var(--muted);">{{ business_settings.currency_symbol }}</span>
                     <input type="number" step="0.01" min="0" name="counted_cash" id="countedCashInput" required placeholder="0.00" style="padding-left:36px;font-size:22px;font-weight:900;height:54px;border-radius:12px;" oninput="updateLiveVariance()">
                 </div>
             </div>
@@ -185,6 +191,7 @@
     </div>
 
     <script>
+    const dayCloseSym = '{{ business_settings.currency_symbol|default:"₹"|escapejs }}';
     function updateLiveVariance() {
         const input = document.getElementById("countedCashInput");
         const display = document.getElementById("liveVarianceDisplay");
@@ -203,13 +210,13 @@
         const diff = Math.round((countedVal - expectedVal) * 100) / 100;
         if (Math.abs(diff) < 0.005) {
             display.className = "variance-badge variance-positive";
-            display.innerHTML = "✓ Exact match (₹0.00)";
+            display.textContent = `✓ Exact match (${dayCloseSym}0.00)`;
         } else if (diff > 0) {
             display.className = "variance-badge variance-positive";
-            display.innerHTML = `↑ Excess / Over: +₹${diff.toFixed(2)}`;
+            display.textContent = `↑ Excess / Over: +${dayCloseSym}${diff.toFixed(2)}`;
         } else {
             display.className = "variance-badge variance-negative";
-            display.innerHTML = `↓ Short / Deficit: -₹${Math.abs(diff).toFixed(2)}`;
+            display.textContent = `↓ Short / Deficit: -${dayCloseSym}${Math.abs(diff).toFixed(2)}`;
         }
     }
     </script>
@@ -217,20 +224,20 @@
     <!-- Closed shift read-only review -->
     <div class="card" style="padding:28px;">
         <h2 style="margin-top:0;font-size:20px;border-bottom:2px solid var(--line);padding-bottom:12px;margin-bottom:18px;">Reconciliation Summary</h2>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px;">
+        <div class="closed-recon-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px;">
             <div>
                 <span class="recon-label">Counted Physical Cash</span>
-                <div style="font-size:26px;font-weight:900;">₹{{ counted_cash|floatformat:2 }}</div>
+                <div style="font-size:26px;font-weight:900;">{{ business_settings.currency_symbol }}{{ counted_cash|floatformat:2 }}</div>
             </div>
             <div>
                 <span class="recon-label">Cash Variance</span>
                 <div>
                     {% if variance == 0 %}
-                    <span class="variance-badge variance-positive">Exact Match (₹0.00)</span>
+                    <span class="variance-badge variance-positive">Exact Match ({{ business_settings.currency_symbol }}0.00)</span>
                     {% elif variance > 0 %}
-                    <span class="variance-badge variance-positive">+₹{{ variance|floatformat:2 }} (Excess / Over)</span>
+                    <span class="variance-badge variance-positive">+{{ business_settings.currency_symbol }}{{ variance|floatformat:2 }} (Excess / Over)</span>
                     {% else %}
-                    <span class="variance-badge variance-negative">₹{{ variance|floatformat:2 }} (Short / Deficit)</span>
+                    <span class="variance-badge variance-negative">{{ business_settings.currency_symbol }}{{ variance|floatformat:2 }} (Short / Deficit)</span>
                     {% endif %}
                 </div>
             </div>

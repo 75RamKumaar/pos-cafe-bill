@@ -124,23 +124,23 @@
     <div style="display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between;">
       
       <div style="display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center;">
-        <input type="text" name="q" value="{{ query|default:'' }}" placeholder="Search item or note..." style="min-width: 180px; max-width: 240px; height: 38px;">
+        <input type="text" name="q" value="{{ query|default:'' }}" placeholder="Search item or note..." aria-label="Search wastage item or note" style="min-width: 180px; max-width: 240px; height: 38px;">
         
-        <select name="reason" style="height: 38px; min-width: 160px;">
+        <select name="reason" aria-label="Filter by reason" style="height: 38px; min-width: 160px;">
           <option value="">-- All Reasons --</option>
           {% for code, label in reason_choices %}
           <option value="{{ code }}" {% if selected_reason == code %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
 
-        <select name="item_type" style="height: 38px; min-width: 140px;">
+        <select name="item_type" aria-label="Filter by item type" style="height: 38px; min-width: 140px;">
           <option value="">-- All Types --</option>
           <option value="product" {% if selected_item_type == 'product' %}selected{% endif %}>Products</option>
           <option value="stock_item" {% if selected_item_type == 'stock_item' %}selected{% endif %}>Raw Materials</option>
         </select>
 
-        <input type="date" name="from_date" value="{% if from_date %}{{ from_date|date:'Y-m-d' }}{% endif %}" title="From date" style="height: 38px;">
-        <input type="date" name="to_date" value="{% if to_date %}{{ to_date|date:'Y-m-d' }}{% endif %}" title="To date" style="height: 38px;">
+        <input type="date" name="from_date" value="{% if from_date %}{{ from_date|date:'Y-m-d' }}{% endif %}" title="From date" aria-label="From date" style="height: 38px;">
+        <input type="date" name="to_date" value="{% if to_date %}{{ to_date|date:'Y-m-d' }}{% endif %}" title="To date" aria-label="To date" style="height: 38px;">
 
         <button type="submit" class="btn btn-primary" style="height: 38px; padding: 0 16px;">Filter</button>
         {% if query or selected_reason or selected_item_type or from_date or to_date %}

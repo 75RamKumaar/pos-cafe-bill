@@ -32,7 +32,7 @@
       <div class="helptext">e.g. L (Liters), kg (Kilograms), pcs (Pieces), cylinder (Cylinder)</div>
     </div>
 
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:var(--space-4);">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:var(--space-4);">
       <div class="field">
         <label class="field-label" for="{{ form.current_qty.id_for_label }}">Current Quantity</label>
         {{ form.current_qty }}
@@ -47,7 +47,7 @@
     </div>
 
     <div class="field">
-      <label class="field-label" for="{{ form.cost_per_unit.id_for_label }}">Cost Per Unit (₹)</label>
+      <label class="field-label" for="{{ form.cost_per_unit.id_for_label }}">Cost Per Unit ({{ business_settings.currency_symbol }})</label>
       {{ form.cost_per_unit }}
       {% if form.cost_per_unit.errors %}<div class="alert alert-error" style="margin-top:6px;">{{ form.cost_per_unit.errors|striptags }}</div>{% endif %}
       <div class="helptext">Latest purchase unit cost. Automatically updated when new purchases are recorded.</div>

@@ -37,7 +37,7 @@
   </div>
   <div class="card stat">
     <div class="stat-label">Total Inventory Value</div>
-    <div class="stat-value">₹{{ total_inventory_value|floatformat:2 }}</div>
+    <div class="stat-value">{{ business_settings.currency_symbol }}{{ total_inventory_value|floatformat:2 }}</div>
     <div class="stat-note">Based on last unit cost</div>
   </div>
 </div>
@@ -61,7 +61,7 @@
     <form method="get" action="{% url 'stock_items' %}" class="actions" style="margin:0;">
       {% if low_stock_only %}<input type="hidden" name="filter" value="low">{% endif %}
       {% if negative_only %}<input type="hidden" name="filter" value="negative">{% endif %}
-      <input type="text" name="q" value="{{ query }}" placeholder="Search stock item..." style="min-width:200px; height:36px; padding:6px 12px; font-size:13px;">
+      <input type="text" name="q" value="{{ query }}" placeholder="Search stock item..." aria-label="Search stock item" style="min-width:200px; height:36px; padding:6px 12px; font-size:13px;">
       <button type="submit" class="btn btn-outline" style="min-height:36px; padding:6px 14px; font-size:13px;">Search</button>
       {% if query %}
         <a href="{% url 'stock_items' %}{% if low_stock_only %}?filter=low{% elif negative_only %}?filter=negative{% endif %}" class="btn btn-soft" style="min-height:36px; padding:6px 12px; font-size:13px;">Clear</a>
@@ -100,13 +100,13 @@
             </b> {{ item.unit }}
           </td>
           <td>{{ item.reorder_level|floatformat:2 }} {{ item.unit }}</td>
-          <td>₹{{ item.cost_per_unit|floatformat:2 }}</td>
+          <td>{{ business_settings.currency_symbol }}{{ item.cost_per_unit|floatformat:2 }}</td>
           <td>
             {% if item.days_cover is not None %}
               {% if item.days_cover <= 0 %}
                 <span class="pill pill-danger" style="background:#fee2e2; color:#b91c1c; font-weight:700;">0 days</span>
               {% elif item.days_cover <= 2 %}
-                <span class="pill pill-danger" style="background:#fff1f2; color:#e11d48; font-weight:700;">{{ item.days_cover }} days ⚠️</span>
+                <span class="pill pill-danger" style="background:#fff1f2; color:#be123c; font-weight:700;">{{ item.days_cover }} days ⚠️</span>
               {% elif item.days_cover <= 5 %}
                 <span class="pill" style="background:#fef3c7; color:#b45309; font-weight:700;">{{ item.days_cover }} days</span>
               {% else %}
@@ -117,7 +117,7 @@
               <span class="helptext" style="color:var(--muted);">— (No 7d use)</span>
             {% endif %}
           </td>
-          <td>₹{{ item.total_value|floatformat:2 }}</td>
+          <td>{{ business_settings.currency_symbol }}{{ item.total_value|floatformat:2 }}</td>
           <td>
             {% if item.is_negative %}
               <span class="pill pill-danger" style="background:#fee2e2; color:#b91c1c; font-weight:800;">🚨 Negative Stock</span>
@@ -129,7 +129,7 @@
           </td>
           <td style="text-align:right; white-space:nowrap;">
             <a href="{% url 'stock_item_edit' item.id %}" class="btn btn-outline" style="min-height:32px; padding:4px 10px; font-size:12px;">Edit</a>
-            <form method="post" action="{% url 'stock_item_delete' item.id %}" style="display:inline-block; margin:0;" onsubmit="return confirm('Delete stock item \'{{ item.name|escapejs }}\'?');">
+            <form method="post" action="{% url 'stock_item_delete' item.id %}" style="display:inline-block; margin:0;" data-confirm="Delete stock item '{{ item.name }}'?" data-confirm-title="Delete stock item?" data-confirm-ok="Delete">
               {% csrf_token %}
               <button type="submit" class="btn btn-outline danger" style="min-height:32px; padding:4px 10px; font-size:12px; color:var(--danger); border-color:var(--danger-soft);">Delete</button>
             </form>

@@ -22,18 +22,18 @@
 <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: var(--space-5);">
   <div class="card stat">
     <div class="stat-label">Total Purchases</div>
-    <div class="stat-value">₹{{ supplier.total_purchases|floatformat:2 }}</div>
+    <div class="stat-value">{{ business_settings.currency_symbol }}{{ supplier.total_purchases|floatformat:2 }}</div>
     <div class="stat-note">Lifetime purchases</div>
   </div>
   <div class="card stat">
     <div class="stat-label">Total Paid</div>
-    <div class="stat-value" style="color:var(--success);">₹{{ supplier.total_paid|floatformat:2 }}</div>
+    <div class="stat-value" style="color:var(--success);">{{ business_settings.currency_symbol }}{{ supplier.total_paid|floatformat:2 }}</div>
     <div class="stat-note">Settled amount</div>
   </div>
   <div class="card stat">
     <div class="stat-label">Outstanding Balance</div>
     <div class="stat-value" style="color:{% if supplier.outstanding_dues > 0 %}var(--danger){% else %}var(--ink){% endif %};">
-      ₹{{ supplier.outstanding_dues|floatformat:2 }}
+      {{ business_settings.currency_symbol }}{{ supplier.outstanding_dues|floatformat:2 }}
     </div>
     <div class="stat-note">Current outstanding due</div>
   </div>
@@ -79,17 +79,17 @@
           <td>
             <div style="font-size:13px;">
               {% for line in p.lines.all %}
-                <div><b>{{ line.qty|floatformat:2 }} {{ line.stock_item.unit }}</b> {{ line.stock_item.name }} <span class="helptext">(@ ₹{{ line.unit_cost|floatformat:2 }})</span></div>
+                <div><b>{{ line.qty|floatformat:2 }} {{ line.stock_item.unit }}</b> {{ line.stock_item.name }} <span class="helptext">(@ {{ business_settings.currency_symbol }}{{ line.unit_cost|floatformat:2 }})</span></div>
               {% empty %}
                 <span class="pill pill-muted">No items</span>
               {% endfor %}
             </div>
           </td>
-          <td><b>₹{{ p.total_amount|floatformat:2 }}</b></td>
-          <td style="color:var(--success);">₹{{ p.paid_amount|floatformat:2 }}</td>
+          <td><b>{{ business_settings.currency_symbol }}{{ p.total_amount|floatformat:2 }}</b></td>
+          <td style="color:var(--success);">{{ business_settings.currency_symbol }}{{ p.paid_amount|floatformat:2 }}</td>
           <td>
             <b style="color:{% if p.due_amount > 0 %}var(--danger){% else %}var(--ink){% endif %};">
-              ₹{{ p.due_amount|floatformat:2 }}
+              {{ business_settings.currency_symbol }}{{ p.due_amount|floatformat:2 }}
             </b>
           </td>
           <td><span class="pill pill-muted">{{ p.method }}</span></td>

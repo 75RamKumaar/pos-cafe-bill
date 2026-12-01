@@ -1,6 +1,6 @@
 import calendar
 import json
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
@@ -21,7 +21,7 @@ class Modifier(models.Model):
 
     def __str__(self):
         sign = "+" if self.price_delta >= 0 else ""
-        return f"{self.name} ({sign}₹{self.price_delta:.2f})"
+        return f"{self.name} ({sign}{self.price_delta:.2f})"
 
 
 class CustomerQuerySet(models.QuerySet):
@@ -56,7 +56,7 @@ class Product(models.Model):
     shortcut_key = models.CharField(max_length=12, blank=True, default="")
     price = models.DecimalField(max_digits=10, decimal_places=2)
     description = models.TextField(blank=True)
-    image = models.FileField(upload_to="menu_items/", blank=True, null=True)
+    image = models.ImageField(upload_to="menu_items/", blank=True, null=True)
     cost_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     stock = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     stock_tracked = models.BooleanField(default=False)
@@ -68,7 +68,8 @@ class Product(models.Model):
     def get_active_modifiers_json(self):
         mods = [
             {"id": m.id, "name": m.name, "price_delta": str(m.price_delta)}
-            for m in self.modifiers.filter(is_active=True)
+            for m in self.modifiers.all()
+            if m.is_active
         ]
         return json.dumps(mods)
 
@@ -255,7 +256,7 @@ class Bill(models.Model):
         on_delete=models.SET_NULL,
         related_name="created_bills",
     )
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
     subtotal = models.DecimalField(max_digits=10, decimal_places=2)
     discount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     grand_total = models.DecimalField(max_digits=10, decimal_places=2)
@@ -309,8 +310,11 @@ class Bill(models.Model):
         if not self.token_number:
             created_dt = self.created_at or timezone.now()
             bill_date = timezone.localdate(created_dt) if timezone.is_aware(created_dt) else created_dt.date()
+            tz = timezone.get_current_timezone()
+            day_start = timezone.make_aware(datetime.combine(bill_date, time.min), tz)
+            next_day_start = day_start + timedelta(days=1)
             max_token = (
-                Bill.objects.filter(created_at__date=bill_date)
+                Bill.objects.filter(created_at__gte=day_start, created_at__lt=next_day_start)
                 .aggregate(m=models.Max("token_number"))["m"]
                 or 0
             )
@@ -326,7 +330,7 @@ class HeldOrder(models.Model):
         on_delete=models.SET_NULL,
         related_name="held_orders",
     )
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
     label = models.CharField(max_length=100, blank=True)
     items = models.JSONField(default=list)
     discount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
@@ -361,6 +365,7 @@ class BillItem(models.Model):
     bill = models.ForeignKey(Bill, related_name="items", on_delete=models.CASCADE)
     menu_item = models.ForeignKey(Product, on_delete=models.PROTECT)
     item_name = models.CharField(max_length=120)
+    category_snapshot = models.CharField(max_length=80, blank=True, default="")
     shortcut_key = models.CharField(max_length=12, blank=True, default="")
     price = models.DecimalField(max_digits=10, decimal_places=2)
     cost_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
@@ -368,6 +373,11 @@ class BillItem(models.Model):
     total = models.DecimalField(max_digits=10, decimal_places=2)
     note = models.CharField(max_length=255, blank=True, default="")
     modifier_names = models.JSONField(default=list, blank=True)
+
+    def save(self, *args, **kwargs):
+        if not self.category_snapshot and self.menu_item_id:
+            self.category_snapshot = (self.menu_item.category or "").strip()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.item_name} x {self.quantity}"
@@ -415,7 +425,7 @@ class KhataTransaction(models.Model):
     method = models.CharField(max_length=10, choices=METHOD_CHOICES, blank=True, default="")
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     note = models.CharField(max_length=255, blank=True)
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     def __str__(self):
         return f"{self.customer} - {self.get_kind_display()} - {self.amount}"
@@ -452,7 +462,7 @@ class Expense(models.Model):
         (METHOD_BANK, "Bank Transfer"),
     ]
 
-    title = models.CharField(max_length=120, blank=True)
+    title = models.CharField(max_length=120)
     category = models.ForeignKey(
         ExpenseCategory,
         on_delete=models.PROTECT,
@@ -460,7 +470,7 @@ class Expense(models.Model):
     )
     description = models.CharField(max_length=255, blank=True)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
-    expense_date = models.DateField(default=timezone.localdate)
+    expense_date = models.DateField(default=timezone.localdate, db_index=True)
     payment_method = models.CharField(
         max_length=20,
         choices=PAYMENT_METHOD_CHOICES,
@@ -474,7 +484,7 @@ class Expense(models.Model):
         on_delete=models.SET_NULL,
         related_name="expenses",
     )
-    receipt_image = models.FileField(upload_to="receipts/", blank=True, null=True)
+    receipt_image = models.ImageField(upload_to="receipts/", blank=True, null=True)
     recurring_expense = models.ForeignKey(
         "RecurringExpense",
         null=True,
@@ -483,7 +493,7 @@ class Expense(models.Model):
         related_name="generated_expenses",
     )
     notes = models.TextField(blank=True)
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     objects = ExpenseQuerySet.as_manager()
 
@@ -546,13 +556,13 @@ class RecurringExpense(models.Model):
     )
     next_due = models.DateField(default=timezone.localdate)
     is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
         ordering = ["next_due", "title"]
 
     def __str__(self):
-        return f"{self.title} (₹{self.amount} {self.get_frequency_display()})"
+        return f"{self.title} ({self.amount} {self.get_frequency_display()})"
 
 
 def advance_next_due(current_date, frequency):
@@ -800,7 +810,7 @@ class Wastage(models.Model):
         on_delete=models.SET_NULL,
         related_name="recorded_wastages",
     )
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     objects = WastageQuerySet.as_manager()
 
@@ -855,7 +865,7 @@ class Supplier(models.Model):
     name = models.CharField(max_length=150)
     phone = models.CharField(max_length=20, blank=True)
     notes = models.TextField(blank=True)
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
         ordering = ["name"]
@@ -902,7 +912,7 @@ class StockItem(models.Model):
     current_qty = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     reorder_level = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     cost_per_unit = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     objects = StockItemQuerySet.as_manager()
 
@@ -982,7 +992,7 @@ class Purchase(models.Model):
         default=METHOD_CASH,
     )
     note = models.TextField(blank=True)
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
     expense = models.ForeignKey(
         "Expense",
         null=True,

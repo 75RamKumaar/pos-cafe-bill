@@ -76,7 +76,7 @@
                 <div class="quick-add-group">
                     <span class="barcode-glyph" aria-hidden="true">║▌║</span>
                     <input id="shortcutInput" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" placeholder="{% trans 'Code + Enter' %}" aria-label="{% trans 'Product shortcut code' %}">
-                    <span id="shortcutFeedback" class="shortcut-feedback-pill">{% trans "Code + Enter or" %} <kbd>Ctrl</kbd>+{% trans "key" %}</span>
+                    <span id="shortcutFeedback" class="shortcut-feedback-pill">{% trans "Code + Enter or type key" %}</span>
                 </div>
                 <div class="catalog-search-group">
                     <span class="search-glyph" aria-hidden="true">🔍</span>
@@ -95,7 +95,7 @@
                         <button type="button" class="favorite-item-btn" data-id="{{ product.id }}" data-modifiers="{{ product.get_active_modifiers_json|escape }}" onclick="addItem({{ product.id }})">
                             <span class="fav-dot"></span>
                             <span class="fav-name">{{ product.display_name }}</span>
-                            <span class="fav-price">₹{{ product.price|floatformat:2 }}</span>
+                            <span class="fav-price">{{ business_settings.currency_symbol|default:"₹" }}{{ product.price|floatformat:2 }}</span>
                         </button>
                         {% endfor %}
                     </div>
@@ -124,13 +124,13 @@
                                 {% if product.shortcut_key %}
                                 <kbd class="billing-product-shortcut">{{ product.shortcut_key }}</kbd>
                                 {% endif %}
-                                {% if product.modifiers.count %}
+                                {% if product.modifiers.all %}
                                 <span class="badge-opt">+opts</span>
                                 {% endif %}
                             </div>
                         </div>
                         <div class="product-card-bottom">
-                            <span class="billing-product-price">₹{{ product.price|floatformat:2 }}</span>
+                            <span class="billing-product-price">{{ business_settings.currency_symbol|default:"₹" }}{{ product.price|floatformat:2 }}</span>
                             {% if product.stock_tracked %}
                                 {% if product.stock <= low_stock_threshold %}
                                 <span class="stock-pill stock-low">Low: {{ product.stock|floatformat:0 }}</span>
@@ -199,13 +199,14 @@
                         <div class="summary-top-row">
                             <div class="summary-subtotal-item">
                                 <span class="summary-label">{% trans "Subtotal" %}</span>
-                                <strong class="summary-val">₹<span id="subtotal">0.00</span></strong>
+                                <strong class="summary-val">{{ business_settings.currency_symbol|default:"₹" }}<span id="subtotal">0.00</span></strong>
                             </div>
                             <div class="summary-discount-item">
-                                <label class="summary-label" for="discount">{% trans "Discount (₹)" %}</label>
+                                <label class="summary-label" for="discount">{% trans "Discount" %} ({{ business_settings.currency_symbol|default:"₹" }})</label>
                                 <input id="discount" type="number" min="0" step="0.01" value="0" placeholder="0.00" oninput="renderCart()">
                             </div>
                         </div>
+                        <div id="discountWarning" class="discount-warning" hidden></div>
 
                         <!-- Bold Prominent Total Payable Badge in Distinct Callout Box (WCAG AAA) -->
                         <div class="payable-callout-card">
@@ -214,7 +215,7 @@
                                 <small class="payable-callout-sub">{% trans "Net Amount" %}</small>
                             </div>
                             <div class="payable-callout-right">
-                                <span class="payable-currency">₹</span>
+                                <span class="payable-currency">{{ business_settings.currency_symbol|default:"₹" }}</span>
                                 <strong class="payable-amount-value" id="grandTotal">0.00</strong>
                             </div>
                         </div>
@@ -275,14 +276,14 @@
                         <div id="splitRowsContainer" class="split-rows-container"></div>
                         <div class="split-remaining-bar">
                             <span>{% trans "Remaining amount" %}</span>
-                            <strong id="splitRemaining">₹0.00</strong>
+                            <strong id="splitRemaining">{{ business_settings.currency_symbol|default:"₹" }}0.00</strong>
                         </div>
                     </div>
 
                     <!-- Cash Tendered & Change Due Drawer -->
                     <div id="cashTenderedSection" class="cash-tendered-section" style="display:none">
                         <div class="tendered-input-row">
-                            <label for="tenderedAmount">{% trans "Tendered (₹)" %}</label>
+                            <label for="tenderedAmount">{% trans "Tendered" %} ({{ business_settings.currency_symbol|default:"₹" }})</label>
                             <input id="tenderedAmount" type="number" min="0" step="0.01" placeholder="0.00" oninput="updateChangeDue()">
                         </div>
                         <div class="quick-cash-grid">
@@ -296,7 +297,7 @@
                         </div>
                         <div class="change-due-box">
                             <span class="change-due-label">{% trans "Change Due:" %}</span>
-                            <strong id="changeDueDisplay" class="change-due-value">₹0.00</strong>
+                            <strong id="changeDueDisplay" class="change-due-value">{{ business_settings.currency_symbol|default:"₹" }}0.00</strong>
                         </div>
                     </div>
 
@@ -351,7 +352,7 @@
         <div class="modifier-dialog-header">
             <div>
                 <h3 id="modifierChooserTitle">{% trans "Customize Item" %}</h3>
-                <span id="modifierChooserBasePrice" class="modifier-base-price">Base: ₹0.00</span>
+                <span id="modifierChooserBasePrice" class="modifier-base-price">Base: {{ business_settings.currency_symbol|default:"₹" }}0.00</span>
             </div>
             <button type="button" class="btn-dialog-close" onclick="closeModifierChooser()">&#x2715;</button>
         </div>
@@ -366,7 +367,7 @@
         <div class="modifier-dialog-footer">
             <div class="modifier-total-display">
                 <span class="muted">{% trans "Line price:" %} </span>
-                <strong id="modifierChooserLiveTotal">₹0.00</strong>
+                <strong id="modifierChooserLiveTotal">{{ business_settings.currency_symbol|default:"₹" }}0.00</strong>
             </div>
             <div class="modifier-actions">
                 <button type="button" class="btn btn-outline" onclick="closeModifierChooser()">{% trans "Cancel" %}</button>
@@ -383,7 +384,7 @@
 <div class="mobile-total-dock">
     <div>
         <small><span id="mobileDockCount">0 {% trans "items" %}</span> {% trans "in bill" %}</small>
-        <strong>₹<span id="mobileDockTotal">0.00</span></strong>
+        <strong>{{ business_settings.currency_symbol|default:"₹" }}<span id="mobileDockTotal">0.00</span></strong>
     </div>
     <button type="button" onclick="toggleCartSheet(true)">{% trans "View bill" %}</button>
 </div>

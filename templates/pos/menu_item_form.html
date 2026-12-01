@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ page_title }} | Cafe POS{% endblock %}
-{% block eyebrow %}Menu / Edit catalog{% endblock %}
+{% block eyebrow %}Menu / {{ page_title|default:"Item Form" }}{% endblock %}
 {% block content %}
 <style>
 .modifier-checkboxes{list-style:none;padding:0;margin:8px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;}
@@ -67,7 +67,7 @@
       <div class="recipe-cost-banner" id="recipeBanner" style="display:none;">
         <div>
           <strong style="color:#166534; font-size:14px;">Derived Recipe Cost:</strong>
-          <span style="font-size:18px; font-weight:800; color:#15803d; margin-left:6px;" id="derivedCostDisplay">₹0.00</span>
+          <span style="font-size:18px; font-weight:800; color:#15803d; margin-left:6px;" id="derivedCostDisplay">{{ business_settings.currency_symbol }}0.00</span>
           <span class="helptext" style="display:block; margin-top:2px;">Sum of ingredients at current purchase costs.</span>
         </div>
         <span class="pill pill-success" style="background:#dcfce7; color:#166534; font-weight:700;">Recipe Active</span>
@@ -93,17 +93,17 @@
                   <option value="">-- Select Raw Material --</option>
                   {% for si in stock_items %}
                     <option value="{{ si.id }}" data-unit="{{ si.unit }}" data-cost="{{ si.cost_per_unit }}" {% if si.id == rl.stock_item_id %}selected{% endif %}>
-                      {{ si.name }} (₹{{ si.cost_per_unit }}/{{ si.unit }})
+                      {{ si.name }} ({{ business_settings.currency_symbol }}{{ si.cost_per_unit }}/{{ si.unit }})
                     </option>
                   {% endfor %}
                 </select>
               </td>
               <td>
-                <input type="number" step="0.0001" min="0.0001" name="recipe_qty" value="{{ rl.qty_per_unit }}" class="recipe-qty-input" placeholder="0.00" style="width:100%; height:36px;" oninput="recalcRecipeTotals()">
+                <input type="number" step="0.0001" min="0.0001" name="recipe_qty" value="{{ rl.qty_per_unit }}" class="recipe-qty-input" placeholder="0.00" style="width:100%; height:36px;" oninput="recalcRecipeTotals()" aria-label="Ingredient quantity">
               </td>
               <td class="unit-cell" style="color:var(--muted); font-size:13px;">{{ rl.stock_item.unit }}</td>
-              <td class="cost-cell" style="font-size:13px;">₹{{ rl.stock_item.cost_per_unit|floatformat:2 }}</td>
-              <td class="line-cost-cell" style="font-weight:700; font-size:13px;">₹{{ rl.line_cost|floatformat:2 }}</td>
+              <td class="cost-cell" style="font-size:13px;">{{ business_settings.currency_symbol }}{{ rl.stock_item.cost_per_unit|floatformat:2 }}</td>
+              <td class="line-cost-cell" style="font-weight:700; font-size:13px;">{{ business_settings.currency_symbol }}{{ rl.line_cost|floatformat:2 }}</td>
               <td style="text-align:center;">
                 <button type="button" class="btn btn-soft" style="color:var(--danger); padding:2px 8px; min-height:0; font-size:16px;" onclick="removeRecipeRow(this)">✕</button>
               </td>
@@ -131,17 +131,17 @@
         <option value="">-- Select Raw Material --</option>
         {% for si in stock_items %}
           <option value="{{ si.id }}" data-unit="{{ si.unit }}" data-cost="{{ si.cost_per_unit }}">
-            {{ si.name }} (₹{{ si.cost_per_unit }}/{{ si.unit }})
+            {{ si.name }} ({{ business_settings.currency_symbol }}{{ si.cost_per_unit }}/{{ si.unit }})
           </option>
         {% endfor %}
       </select>
     </td>
     <td>
-      <input type="number" step="0.0001" min="0.0001" name="recipe_qty" value="" class="recipe-qty-input" placeholder="0.00" style="width:100%; height:36px;" oninput="recalcRecipeTotals()">
+      <input type="number" step="0.0001" min="0.0001" name="recipe_qty" value="" class="recipe-qty-input" placeholder="0.00" style="width:100%; height:36px;" oninput="recalcRecipeTotals()" aria-label="Ingredient quantity">
     </td>
     <td class="unit-cell" style="color:var(--muted); font-size:13px;">—</td>
     <td class="cost-cell" style="font-size:13px;">—</td>
-    <td class="line-cost-cell" style="font-weight:700; font-size:13px;">₹0.00</td>
+    <td class="line-cost-cell" style="font-weight:700; font-size:13px;">{{ business_settings.currency_symbol }}0.00</td>
     <td style="text-align:center;">
       <button type="button" class="btn btn-soft" style="color:var(--danger); padding:2px 8px; min-height:0; font-size:16px;" onclick="removeRecipeRow(this)">✕</button>
     </td>
@@ -149,6 +149,7 @@
 </template>
 
 <script>
+const recipeCurrency = '{{ business_settings.currency_symbol|default:"₹"|escapejs }}';
 function addRecipeRow() {
   const tpl = document.getElementById('recipeRowTemplate');
   const clone = tpl.content.cloneNode(true);
@@ -173,7 +174,7 @@ function updateRecipeRow(select) {
   const unit = opt.getAttribute('data-unit') || '—';
   const cost = parseFloat(opt.getAttribute('data-cost')) || 0;
   row.querySelector('.unit-cell').textContent = unit;
-  row.querySelector('.cost-cell').textContent = '₹' + cost.toFixed(2);
+  row.querySelector('.cost-cell').textContent = recipeCurrency + cost.toFixed(2);
   recalcRecipeTotals();
 }
 
@@ -187,7 +188,7 @@ function recalcRecipeTotals() {
     const qtyInput = row.querySelector('.recipe-qty-input');
     const qty = qtyInput ? (parseFloat(qtyInput.value) || 0) : 0;
     const lineCost = qty * cost;
-    row.querySelector('.line-cost-cell').textContent = '₹' + lineCost.toFixed(2);
+    row.querySelector('.line-cost-cell').textContent = recipeCurrency + lineCost.toFixed(2);
     if (sel && sel.value && qty > 0) {
       hasValid = true;
       totalCost += lineCost;
@@ -200,7 +201,7 @@ function recalcRecipeTotals() {
 
   if (hasValid) {
     banner.style.display = 'flex';
-    display.textContent = '₹' + totalCost.toFixed(2);
+    display.textContent = recipeCurrency + totalCost.toFixed(2);
     if (costInput) {
       costInput.value = totalCost.toFixed(2);
     }

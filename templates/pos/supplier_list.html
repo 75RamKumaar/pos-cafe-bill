@@ -24,18 +24,18 @@
   </div>
   <div class="card stat">
     <div class="stat-label">Total Purchases</div>
-    <div class="stat-value">₹{{ total_purchases_sum|floatformat:2 }}</div>
+    <div class="stat-value">{{ business_settings.currency_symbol }}{{ total_purchases_sum|floatformat:2 }}</div>
     <div class="stat-note">Cumulative invoice total</div>
   </div>
   <div class="card stat">
     <div class="stat-label">Total Paid</div>
-    <div class="stat-value" style="color:var(--success);">₹{{ total_paid_sum|floatformat:2 }}</div>
+    <div class="stat-value" style="color:var(--success);">{{ business_settings.currency_symbol }}{{ total_paid_sum|floatformat:2 }}</div>
     <div class="stat-note">Settled purchase payments</div>
   </div>
   <div class="card stat">
     <div class="stat-label">Outstanding Dues</div>
     <div class="stat-value" style="color:{% if total_dues_sum > 0 %}var(--danger){% else %}var(--ink){% endif %};">
-      ₹{{ total_dues_sum|floatformat:2 }}
+      {{ business_settings.currency_symbol }}{{ total_dues_sum|floatformat:2 }}
     </div>
     <div class="stat-note">Total payable across suppliers</div>
   </div>
@@ -54,7 +54,7 @@
 
     <form method="get" action="{% url 'suppliers' %}" class="actions" style="margin:0;">
       {% if dues_only %}<input type="hidden" name="dues_only" value="1">{% endif %}
-      <input type="text" name="q" value="{{ query }}" placeholder="Search supplier or phone..." style="min-width:220px; height:36px; padding:6px 12px; font-size:13px;">
+      <input type="text" name="q" value="{{ query }}" placeholder="Search supplier or phone..." aria-label="Search supplier" style="min-width:220px; height:36px; padding:6px 12px; font-size:13px;">
       <button type="submit" class="btn btn-outline" style="min-height:36px; padding:6px 14px; font-size:13px;">Search</button>
       {% if query %}
         <a href="{% url 'suppliers' %}{% if dues_only %}?dues_only=1{% endif %}" class="btn btn-soft" style="min-height:36px; padding:6px 12px; font-size:13px;">Clear</a>
@@ -93,11 +93,11 @@
               <span class="pill pill-muted">—</span>
             {% endif %}
           </td>
-          <td><b>₹{{ s.total_purchases|floatformat:2 }}</b></td>
-          <td style="color:var(--success);">₹{{ s.total_paid|floatformat:2 }}</td>
+          <td><b>{{ business_settings.currency_symbol }}{{ s.total_purchases|floatformat:2 }}</b></td>
+          <td style="color:var(--success);">{{ business_settings.currency_symbol }}{{ s.total_paid|floatformat:2 }}</td>
           <td>
             <b style="color:{% if s.outstanding_dues > 0 %}var(--danger){% else %}var(--ink){% endif %}; font-size:15px;">
-              ₹{{ s.outstanding_dues|floatformat:2 }}
+              {{ business_settings.currency_symbol }}{{ s.outstanding_dues|floatformat:2 }}
             </b>
           </td>
           <td>

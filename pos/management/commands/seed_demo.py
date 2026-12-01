@@ -15,12 +15,17 @@ class Command(BaseCommand):
         ]
 
         for name, category, price, cost in products:
-            Product.objects.get_or_create(
-                name=name,
-                defaults={"category":category, "price":price, "cost_price":cost, "stock":100}
-            )
+            if not Product.objects.filter(name__iexact=name).exists():
+                Product.objects.create(
+                    name=name,
+                    category=category,
+                    price=price,
+                    cost_price=cost,
+                    stock=100,
+                )
 
         for name, phone in [("Sharma Uncle", "9000000001"), ("Auto Stand Group", "9000000002")]:
-            Customer.objects.get_or_create(name=name, defaults={"phone":phone})
+            if not Customer.objects.filter(name__iexact=name).exists():
+                Customer.objects.create(name=name, phone=phone)
 
-        self.stdout.write(self.style.SUCCESS("Demo products and customers created."))
+        self.stdout.write(self.style.SUCCESS("Demo products and customers checked/created."))

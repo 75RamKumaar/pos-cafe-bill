@@ -37,10 +37,24 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button class="btn btn-outline" type="submit">Apply Dates</button>
-                <a class="btn btn-primary" href="{% url 'export_sales_csv' %}?tab={{ selected_tab }}&from_date={{ from_date|date:'Y-m-d' }}&to_date={{ to_date|date:'Y-m-d' }}">📥 Export {{ selected_tab|title }} CSV</a>
+                <a id="exportCsvLink" class="btn btn-primary" href="{% url 'export_sales_csv' %}?tab={{ selected_tab }}&from_date={{ from_date|date:'Y-m-d' }}&to_date={{ to_date|date:'Y-m-d' }}">📥 Export {{ selected_tab|title }} CSV</a>
             </div>
         </div>
     </form>
+    <script>
+    (function(){
+      const f = document.getElementById('from_date'), t = document.getElementById('to_date'), link = document.getElementById('exportCsvLink');
+      if (!f || !t || !link) return;
+      function syncHref(){
+        const u = new URL(link.getAttribute('href'), window.location.origin);
+        if (f.value) u.searchParams.set('from_date', f.value);
+        if (t.value) u.searchParams.set('to_date', t.value);
+        link.setAttribute('href', u.pathname + u.search);
+      }
+      f.addEventListener('change', syncHref);
+      t.addEventListener('change', syncHref);
+    })();
+    </script>
     {% if date_error %}
     <div class="alert alert-error" style="margin-top:16px;">{{ date_error }}</div>
     {% endif %}
@@ -48,7 +62,7 @@
 
 {% if selected_tab == 'sales' %}
     {% if not total_bills %}
-    <div class="alert alert-error">No active sales data found for {{ from_date|date:"d M Y" }} to {{ to_date|date:"d M Y" }}.</div>
+    <div class="alert alert-info">No active sales data found for {{ from_date|date:"d M Y" }} to {{ to_date|date:"d M Y" }}.</div>
     {% endif %}
     <div class="grid">
         <div class="card stat"><span class="stat-label">Total Sales</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ total_sales|floatformat:2 }}</h2></div>
@@ -56,7 +70,7 @@
         <div class="card stat"><span class="stat-label">Total Items Sold</span><h2 class="stat-value">{{ total_items|floatformat:2 }}</h2></div>
         <div class="card stat"><span class="stat-label">Cash Sales</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ cash_sales|floatformat:2 }}</h2></div>
     </div>
-    <div class="grid" style="margin-top:16px;">
+    <div class="grid" style="margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
         <div class="card stat"><span class="stat-label">UPI Sales</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ upi_sales|floatformat:2 }}</h2></div>
         <div class="card stat"><span class="stat-label">Card Sales</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ card_sales|floatformat:2 }}</h2></div>
         <div class="card stat"><span class="stat-label">Khata (credit) sales</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ khata_sales|floatformat:2 }}</h2></div>
@@ -347,7 +361,7 @@
     </div>
 
 {% elif selected_tab == 'hourly' %}
-    <div class="grid">
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
         <div class="card stat"><span class="stat-label">Peak Hour</span><h2 class="stat-value" style="font-size:24px;">{{ peak_hour }}</h2></div>
         <div class="card stat"><span class="stat-label">Total Bills</span><h2 class="stat-value">{{ total_bills }}</h2></div>
         <div class="card stat"><span class="stat-label">Total Revenue</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ total_sales|floatformat:2 }}</h2></div>
@@ -398,9 +412,9 @@
         <div class="card stat"><span class="stat-label">Expenses</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ profit_totals.expenses|floatformat:2 }}</h2></div>
         <div class="card stat"><span class="stat-label">Wastage</span><h2 class="stat-value">{{ business_settings.currency_symbol }}{{ profit_totals.wastage|floatformat:2 }}</h2></div>
     </div>
-    <div class="grid" style="margin-top:16px;">
-        <div class="card stat" style="grid-column:span 2;"><span class="stat-label">Net Profit</span><h2 class="stat-value {% if profit_totals.profit >= 0 %}positive{% else %}negative{% endif %}">{{ business_settings.currency_symbol }}{{ profit_totals.profit|floatformat:2 }}</h2><span class="stat-note">Revenue − Cost − Discounts − Expenses − Wastage</span></div>
-        <div class="card stat" style="grid-column:span 2;"><span class="stat-label">Net Profit Margin</span><h2 class="stat-value">{{ profit_totals.margin|floatformat:1 }}%</h2><span class="stat-note">Of Gross Revenue</span></div>
+    <div class="grid" style="margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));">
+        <div class="card stat"><span class="stat-label">Net Profit</span><h2 class="stat-value {% if profit_totals.profit >= 0 %}positive{% else %}negative{% endif %}">{{ business_settings.currency_symbol }}{{ profit_totals.profit|floatformat:2 }}</h2><span class="stat-note">Revenue − Cost − Discounts − Expenses − Wastage</span></div>
+        <div class="card stat"><span class="stat-label">Net Profit Margin</span><h2 class="stat-value">{{ profit_totals.margin|floatformat:1 }}%</h2><span class="stat-note">Of Gross Revenue</span></div>
     </div>
 
     <div class="card" style="margin-top:16px;">

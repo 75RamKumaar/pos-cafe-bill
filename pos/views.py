@@ -9,11 +9,15 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 TWO_PLACES = Decimal("0.01")
+FOUR_PLACES = Decimal("0.0001")
 MAX_DECIMAL_LIMIT = Decimal("99999999.99")
+MAX_RECIPE_QTY_LIMIT = Decimal("999999.9999")
+SQLITE_MAX_INT = 9223372036854775807
+_NUMERIC_CSV_RE = re.compile(r"^-?\d+(\.\d+)?$")
 
 
-def parse_decimal(value, min_value=None, max_value=None):
-    if value is None or value == "":
+def parse_decimal(value, min_value=None, max_value=None, precision=TWO_PLACES):
+    if value is None or value == "" or isinstance(value, bool):
         raise ValueError("Value is required.")
     try:
         val_str = str(value).strip()
@@ -33,14 +37,88 @@ def parse_decimal(value, min_value=None, max_value=None):
     if max_value is not None and d > max_value:
         raise ValueError(f"Value cannot exceed {max_value}.")
 
-    return d.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+    if precision is not None:
+        return d.quantize(precision, rounding=ROUND_HALF_UP)
+    return d
+
+
+def parse_positive_int(value):
+    if value is None or isinstance(value, bool):
+        raise ValueError("Invalid integer.")
+    if isinstance(value, float):
+        raise ValueError("Invalid integer.")
+    s = str(value).strip()
+    if not s or not re.fullmatch(r"\d+", s):
+        raise ValueError("Invalid integer.")
+    parsed = int(s)
+    if parsed <= 0 or parsed > SQLITE_MAX_INT:
+        raise ValueError("Integer out of valid range.")
+    return parsed
+
+
+def parse_optional_int(value):
+    s = str(value or "").strip()
+    if not s or not re.fullmatch(r"\d+", s):
+        return None
+    parsed = int(s)
+    if parsed <= 0 or parsed > SQLITE_MAX_INT:
+        return -1
+    return parsed
+
+
+def json_error(message, status=400, **extra):
+    payload = {"ok": False, "error": message}
+    payload.update(extra)
+    return JsonResponse(payload, status=status)
+
+
+def local_day_bounds(start_date, end_date=None):
+    end_d = end_date or start_date
+    tz = timezone.get_current_timezone()
+    start_dt = timezone.make_aware(datetime.combine(start_date, time.min), tz)
+    end_dt = timezone.make_aware(datetime.combine(end_d + timedelta(days=1), time.min), tz)
+    return start_dt, end_dt
+
+
+def csv_safe_text(value):
+    if value is None:
+        return ""
+    s = str(value)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+def unique_categories_ci(queryset):
+    seen = {}
+    for raw in queryset.exclude(category="").values_list("category", flat=True):
+        cleaned = (raw or "").strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen[key] = cleaned
+    return sorted(seen.values(), key=str.lower)
+
+
+def delete_stored_file(field_file):
+    if not field_file or not getattr(field_file, "name", ""):
+        return
+    storage = field_file.storage
+    name = field_file.name
+    try:
+        if storage.exists(name):
+            storage.delete(name)
+    except OSError:
+        pass
+
 
 from django.core.paginator import Paginator
-from django.db import transaction
-from django.db.models import Count, DecimalField, ExpressionWrapper, F, Min, Q, Sum
-from django.db.models.functions import TruncDate
+from django.db import IntegrityError, transaction
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Min, Q, Sum, Value
+from django.db.models.functions import Coalesce, NullIf, TruncDate
 from django.contrib import messages
-from django.http import HttpResponse, HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
 from django.contrib.auth import authenticate
 from django.conf import settings as django_settings
 from django.core.management import call_command
@@ -149,7 +227,7 @@ def pos(request):
 @role_required("Cashier", "Owner")
 def billing(request):
     products = Product.objects.filter(is_active=True).prefetch_related("modifiers").order_by("sort_order", "name")
-    categories = products.values_list("category", flat=True).distinct().order_by("category")
+    categories = unique_categories_ci(products)
     favorites = list(Product.objects.filter(is_active=True, is_favorite=True).prefetch_related("modifiers").order_by("sort_order", "name"))
     if not favorites:
         thirty_days_ago = timezone.now() - timedelta(days=30)
@@ -176,7 +254,7 @@ def billing(request):
         "products": products,
         "categories": categories,
         "favorites": favorites,
-        "customers": Customer.objects.all(),
+        "customers": Customer.objects.filter(is_active=True),
         "payment_methods": [m for m in Bill.PAYMENT_CHOICES if m[0] != Bill.SPLIT],
         "business_settings": current_settings,
         "low_stock_threshold": low_stock_threshold,
@@ -196,44 +274,45 @@ def customer_search(request):
 @role_required("Cashier", "Owner")
 def bill_create(request):
     if request.method != "POST":
-        return JsonResponse({"error": "POST required"}, status=405)
+        return json_error("POST required", status=405)
 
     open_shift = Shift.current_open()
     if not open_shift:
         open_shift_url = reverse("shift_open")
-        return JsonResponse(
-            {
-                "error": f"No shift is open. You must open a shift before creating bills: {open_shift_url}",
-                "shift_required": True,
-                "open_shift_url": open_shift_url,
-            },
+        return json_error(
+            f"No shift is open. You must open a shift before creating bills: {open_shift_url}",
             status=400,
+            shift_required=True,
+            open_shift_url=open_shift_url,
         )
 
     try:
         data = json.loads(request.body)
         if not isinstance(data, dict):
-            return JsonResponse({"error": "Invalid bill data."}, status=400)
+            return json_error("Invalid bill data.", status=400)
     except (json.JSONDecodeError, AttributeError, UnicodeDecodeError):
-        return JsonResponse({"error": "Invalid bill data."}, status=400)
+        return json_error("Invalid bill data.", status=400)
 
     raw_items = data.get("items")
     if not isinstance(raw_items, list) or not raw_items:
-        return JsonResponse({"error": "Add at least one item."}, status=400)
+        return json_error("Add at least one item.", status=400)
 
     if len(raw_items) > 100:
-        return JsonResponse({"error": "Cannot exceed 100 items per bill."}, status=400)
+        return json_error("Cannot exceed 100 items per bill.", status=400)
 
     customer_id = data.get("customer_id")
     customer = None
+    customer_id_int = None
     if customer_id not in (None, ""):
         try:
-            customer_id_int = int(customer_id)
-        except (ValueError, TypeError):
-            return JsonResponse({"error": "Invalid customer ID."}, status=400)
+            customer_id_int = parse_positive_int(customer_id)
+        except ValueError:
+            return json_error("Invalid customer ID.", status=400)
         customer = Customer.objects.filter(pk=customer_id_int).first()
         if customer is None:
-            return JsonResponse({"error": "Customer not found."}, status=400)
+            return json_error("Customer not found.", status=400)
+        if not customer.is_active:
+            return json_error("Selected customer is archived.", status=400)
 
     raw_payments = data.get("payments")
     validated_payments = []
@@ -241,32 +320,32 @@ def bill_create(request):
 
     if raw_payments is not None:
         if not isinstance(raw_payments, list) or len(raw_payments) == 0:
-            return JsonResponse({"error": "Select at least one payment method."}, status=400)
+            return json_error("Select at least one payment method.", status=400)
         valid_methods = [Bill.CASH, Bill.UPI, Bill.CARD, Bill.KHATA]
         for p in raw_payments:
             if not isinstance(p, dict):
-                return JsonResponse({"error": "Invalid payment details."}, status=400)
+                return json_error("Invalid payment details.", status=400)
             m = p.get("method")
             if m not in valid_methods:
-                return JsonResponse({"error": f"Invalid payment method: {m}"}, status=400)
+                return json_error(f"Invalid payment method: {m}", status=400)
             try:
-                amt = parse_decimal(p.get("amount"), min_value=Decimal("0.01"))
+                amt = parse_decimal(p.get("amount"), min_value=Decimal("0.01"), max_value=MAX_DECIMAL_LIMIT)
             except ValueError:
-                return JsonResponse({"error": "Invalid payment amount."}, status=400)
+                return json_error("Invalid payment amount.", status=400)
             validated_payments.append({"method": m, "amount": amt})
     else:
         if payment_method not in dict(Bill.PAYMENT_CHOICES) or payment_method == Bill.SPLIT:
-            return JsonResponse({"error": "Select a valid payment method."}, status=400)
+            return json_error("Select a valid payment method.", status=400)
         if payment_method == Bill.KHATA and customer is None:
-            return JsonResponse({"error": "A customer is required for Khata credit checkout."}, status=400)
+            return json_error("A customer is required for Khata credit checkout.", status=400)
 
     raw_discount = data.get("discount", "0")
     if raw_discount is None or raw_discount == "":
         raw_discount = "0"
     try:
-        discount = parse_decimal(raw_discount, min_value=Decimal("0.00"), max_value=Decimal("99999999.99"))
+        discount = parse_decimal(raw_discount, min_value=Decimal("0.00"), max_value=MAX_DECIMAL_LIMIT)
     except ValueError:
-        return JsonResponse({"error": "Invalid discount."}, status=400)
+        return json_error("Invalid discount.", status=400)
 
     parsed_items = []
     product_requested_quantities = {}
@@ -274,40 +353,35 @@ def bill_create(request):
 
     for raw in raw_items:
         if not isinstance(raw, dict):
-            return JsonResponse({"error": "Invalid item or quantity."}, status=400)
+            return json_error("Invalid item or quantity.", status=400)
         try:
-            product_id = int(raw.get("id"))
-        except (KeyError, TypeError, ValueError):
-            return JsonResponse({"error": "Invalid item or quantity."}, status=400)
-
-        if product_id <= 0:
-            return JsonResponse({"error": "Invalid item or quantity."}, status=400)
+            product_id = parse_positive_int(raw.get("id"))
+        except ValueError:
+            return json_error("Invalid item or quantity.", status=400)
 
         raw_qty = raw.get("quantity")
         try:
             qty = parse_decimal(raw_qty, min_value=Decimal("0.01"), max_value=Decimal("9999.00"))
         except ValueError:
-            return JsonResponse({"error": "Invalid item or quantity."}, status=400)
+            return json_error("Invalid item or quantity.", status=400)
 
         if qty <= Decimal("0.00") or qty > Decimal("9999.00"):
-            return JsonResponse({"error": "Quantities must be positive."}, status=400)
+            return json_error("Quantities must be positive.", status=400)
 
         raw_mods = raw.get("modifier_ids")
         if raw_mods is None:
             raw_mods = raw.get("modifiers", [])
         if not isinstance(raw_mods, list):
-            return JsonResponse({"error": "Invalid modifier data."}, status=400)
+            return json_error("Invalid modifier data.", status=400)
 
         item_mod_ids = []
         for m in raw_mods:
             m_id = m.get("id") if isinstance(m, dict) else m
             try:
-                m_int = int(m_id)
-                if m_int <= 0:
-                    return JsonResponse({"error": "Invalid modifier ID."}, status=400)
+                m_int = parse_positive_int(m_id)
                 item_mod_ids.append(m_int)
-            except (ValueError, TypeError):
-                return JsonResponse({"error": "Invalid modifier ID."}, status=400)
+            except ValueError:
+                return json_error("Invalid modifier ID.", status=400)
 
         item_mod_ids = sorted(list(set(item_mod_ids)))
         for m_int in item_mod_ids:
@@ -326,7 +400,7 @@ def bill_create(request):
             product_requested_quantities.get(product_id, Decimal("0.00")) + qty
         )
         if product_requested_quantities[product_id] > Decimal("9999.00"):
-            return JsonResponse({"error": "Quantity cannot exceed 9999."}, status=400)
+            return json_error("Quantity cannot exceed 9999.", status=400)
 
     # Merge items with identical (product_id, modifier_ids, note)
     merged_lines = {}
@@ -335,7 +409,7 @@ def bill_create(request):
         if key in merged_lines:
             merged_lines[key]["quantity"] += itm["quantity"]
             if merged_lines[key]["quantity"] > Decimal("9999.00"):
-                return JsonResponse({"error": "Quantity cannot exceed 9999."}, status=400)
+                return json_error("Quantity cannot exceed 9999.", status=400)
         else:
             merged_lines[key] = {
                 "product_id": itm["product_id"],
@@ -345,7 +419,7 @@ def bill_create(request):
             }
 
     if len(merged_lines) > 100:
-        return JsonResponse({"error": "Cannot exceed 100 items per bill."}, status=400)
+        return json_error("Cannot exceed 100 items per bill.", status=400)
 
     sorted_product_ids = sorted(product_requested_quantities.keys())
     with transaction.atomic():
@@ -357,16 +431,14 @@ def bill_create(request):
 
         for p_id in sorted_product_ids:
             if p_id not in products_by_id:
-                return JsonResponse({"error": "An item is unavailable and was not added."}, status=400)
+                return json_error("An item is unavailable and was not added.", status=400)
 
         for p_id in sorted_product_ids:
             product = products_by_id[p_id]
             req_qty = product_requested_quantities[p_id]
             if product.stock_tracked and product.stock < req_qty:
-                return JsonResponse(
-                    {
-                        "error": f"Insufficient stock for {product.name}. Available: {product.stock}"
-                    },
+                return json_error(
+                    f"Insufficient stock for {product.name}. Available: {product.stock}",
                     status=400,
                 )
 
@@ -377,14 +449,14 @@ def bill_create(request):
             }
             for m_id in all_requested_modifier_ids:
                 if m_id not in active_modifiers:
-                    return JsonResponse({"error": f"Invalid modifier ID: {m_id}"}, status=400)
+                    return json_error(f"Invalid modifier ID: {m_id}", status=400)
 
             for line in merged_lines.values():
                 product = products_by_id[line["product_id"]]
                 product_mod_ids = set(product.modifiers.filter(is_active=True).values_list("id", flat=True))
                 for m_id in line["modifier_ids"]:
                     if m_id not in product_mod_ids:
-                        return JsonResponse({"error": f"Invalid modifier ID: {m_id} for {product.name}."}, status=400)
+                        return json_error(f"Invalid modifier ID: {m_id} for {product.name}.", status=400)
         else:
             active_modifiers = {}
 
@@ -396,8 +468,14 @@ def bill_create(request):
             item_modifiers = [active_modifiers[m_id] for m_id in line["modifier_ids"]]
             price_delta_sum = sum((m.price_delta for m in item_modifiers), Decimal("0.00"))
             unit_price = (product.price + price_delta_sum).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            if unit_price < Decimal("0.00") or unit_price > MAX_DECIMAL_LIMIT:
+                return json_error(f"Price out of valid range for {product.name}.", status=400)
             line_total = (unit_price * quantity).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            if line_total > MAX_DECIMAL_LIMIT:
+                return json_error("Line total exceeds maximum allowed amount.", status=400)
             subtotal += line_total
+            if subtotal > MAX_DECIMAL_LIMIT:
+                return json_error("Subtotal exceeds maximum allowed amount.", status=400)
             validated_items.append({
                 "product": product,
                 "quantity": quantity,
@@ -408,9 +486,10 @@ def bill_create(request):
             })
 
         if discount > subtotal:
-            return JsonResponse({"error": "Discount cannot exceed the subtotal."}, status=400)
+            return json_error("Discount cannot exceed the subtotal.", status=400)
 
         business_settings = BusinessSettings.current()
+        currency_sym = business_settings.currency_symbol or "₹"
         gst_percent = Decimal("0.00")
         tax_amount = Decimal("0.00")
 
@@ -428,18 +507,19 @@ def bill_create(request):
         else:
             grand_total = (subtotal - discount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
+        if tax_amount > MAX_DECIMAL_LIMIT or grand_total > MAX_DECIMAL_LIMIT or grand_total < Decimal("0.00"):
+            return json_error("Bill total exceeds maximum allowed amount.", status=400)
+
         if raw_payments is not None:
             payment_sum = sum((p["amount"] for p in validated_payments), Decimal("0.00"))
             if payment_sum != grand_total:
-                return JsonResponse(
-                    {
-                        "error": f"Payment total (₹{payment_sum:.2f}) does not match grand total (₹{grand_total:.2f})."
-                    },
+                return json_error(
+                    f"Payment total ({currency_sym}{payment_sum:.2f}) does not match grand total ({currency_sym}{grand_total:.2f}).",
                     status=400,
                 )
             khata_part = sum((p["amount"] for p in validated_payments if p["method"] == Bill.KHATA), Decimal("0.00"))
             if khata_part > Decimal("0.00") and customer is None:
-                return JsonResponse({"error": "A customer is required for Khata credit checkout."}, status=400)
+                return json_error("A customer is required for Khata credit checkout.", status=400)
 
             if len(validated_payments) > 1 or payment_method == Bill.SPLIT:
                 bill_payment_method = Bill.SPLIT
@@ -452,8 +532,11 @@ def bill_create(request):
         khata_amount = sum((p["amount"] for p in validated_payments if p["method"] == Bill.KHATA), Decimal("0.00"))
         credit_limit_overridden = False
         if khata_amount > Decimal("0.00"):
+            if customer_id_int is None:
+                return json_error("A customer is required for Khata credit checkout.", status=400)
+            customer = Customer.objects.select_for_update().filter(pk=customer_id_int, is_active=True).first()
             if customer is None:
-                return JsonResponse({"error": "A customer is required for Khata credit checkout."}, status=400)
+                return json_error("Customer not found or is archived.", status=400)
             if customer.credit_limit is not None:
                 current_outstanding = customer.balance
                 new_outstanding = current_outstanding + khata_amount
@@ -465,12 +548,10 @@ def bill_create(request):
                         or data.get("owner_override")
                     )
                     if not (is_owner and has_override):
-                        return JsonResponse(
-                            {
-                                "error": f"Credit limit of ₹{customer.credit_limit:.2f} exceeded for {customer.name}. Outstanding: ₹{current_outstanding:.2f}, sale: ₹{khata_amount:.2f}, new total: ₹{new_outstanding:.2f}. Owner authorization required.",
-                                "credit_limit_exceeded": True,
-                            },
+                        return json_error(
+                            f"Credit limit of {currency_sym}{customer.credit_limit:.2f} exceeded for {customer.name}. Outstanding: {currency_sym}{current_outstanding:.2f}, sale: {currency_sym}{khata_amount:.2f}, new total: {currency_sym}{new_outstanding:.2f}. Owner authorization required.",
                             status=400,
+                            credit_limit_exceeded=True,
                         )
                     credit_limit_overridden = True
 
@@ -480,14 +561,12 @@ def bill_create(request):
         raw_tendered = data.get("tendered")
         if cash_amount > Decimal("0.00") and raw_tendered not in (None, ""):
             try:
-                tendered = parse_decimal(raw_tendered, min_value=Decimal("0.00"))
+                tendered = parse_decimal(raw_tendered, min_value=Decimal("0.00"), max_value=MAX_DECIMAL_LIMIT)
             except ValueError:
-                return JsonResponse({"error": "Invalid tendered amount."}, status=400)
+                return json_error("Invalid tendered amount.", status=400)
             if tendered < cash_amount:
-                return JsonResponse(
-                    {
-                        "error": f"Tendered amount (₹{tendered:.2f}) cannot be less than grand total (₹{cash_amount:.2f})."
-                    },
+                return json_error(
+                    f"Tendered amount ({currency_sym}{tendered:.2f}) cannot be less than grand total ({currency_sym}{cash_amount:.2f}).",
                     status=400,
                 )
             change_due = (tendered - cash_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
@@ -502,25 +581,33 @@ def bill_create(request):
             parts = b_num.split("-")
             if len(parts) == 2 and parts[1].isdigit():
                 max_seq = max(max_seq, int(parts[1]))
-        next_seq = max_seq + 1
-        bill_number = f"{today_prefix}-{next_seq:04d}"
 
         bill_note = str(data.get("note", "") or "").strip()
-        bill = Bill.objects.create(
-            shift=open_shift,
-            bill_number=bill_number,
-            customer=customer,
-            created_by=request.user if request.user.is_authenticated else None,
-            subtotal=subtotal,
-            discount=discount,
-            grand_total=grand_total,
-            tax_amount=tax_amount,
-            gst_percent=gst_percent,
-            payment_method=bill_payment_method,
-            tendered=tendered,
-            change_due=change_due,
-            note=bill_note,
-        )
+        bill = None
+        for attempt in range(10):
+            next_seq = max_seq + 1 + attempt
+            bill_number = f"{today_prefix}-{next_seq:04d}"
+            try:
+                with transaction.atomic():
+                    bill = Bill.objects.create(
+                        shift=open_shift,
+                        bill_number=bill_number,
+                        customer=customer,
+                        created_by=request.user if request.user.is_authenticated else None,
+                        subtotal=subtotal,
+                        discount=discount,
+                        grand_total=grand_total,
+                        tax_amount=tax_amount,
+                        gst_percent=gst_percent,
+                        payment_method=bill_payment_method,
+                        tendered=tendered,
+                        change_due=change_due,
+                        note=bill_note,
+                    )
+                break
+            except IntegrityError:
+                if attempt == 9:
+                    raise
 
         for p in validated_payments:
             BillPayment.objects.create(
@@ -535,6 +622,7 @@ def bill_create(request):
                 bill=bill,
                 menu_item=product,
                 item_name=product.name,
+                category_snapshot=(product.category or "").strip(),
                 shortcut_key=product.shortcut_key,
                 price=itm["unit_price"],
                 cost_price=product.cost_price,
@@ -566,7 +654,11 @@ def bill_create(request):
             for sid in sorted_stock_item_ids:
                 si = locked_stock_items.get(sid)
                 if si:
-                    si.current_qty = (si.current_qty - ingredient_deductions[sid]).quantize(TWO_PLACES)
+                    new_si_qty = (si.current_qty - ingredient_deductions[sid]).quantize(TWO_PLACES)
+                    if abs(new_si_qty) > MAX_DECIMAL_LIMIT:
+                        transaction.set_rollback(True)
+                        return json_error("Ingredient stock calculation out of range.", status=400)
+                    si.current_qty = new_si_qty
                     si.save(update_fields=["current_qty"])
 
         khata_total = sum((p["amount"] for p in validated_payments if p["method"] == Bill.KHATA), Decimal("0.00"))
@@ -622,8 +714,8 @@ def held_order_hold(request):
     customer = None
     if customer_id not in (None, ""):
         try:
-            customer = Customer.objects.filter(pk=int(customer_id)).first()
-        except (ValueError, TypeError):
+            customer = Customer.objects.filter(pk=parse_positive_int(customer_id)).first()
+        except ValueError:
             pass
 
     raw_discount = data.get("discount", "0")
@@ -665,13 +757,13 @@ def held_order_list(request):
         for itm in o.items:
             if isinstance(itm, dict):
                 try:
-                    qty = Decimal(str(itm.get("quantity", 1)))
-                except (InvalidOperation, TypeError, ValueError):
+                    qty = parse_decimal(itm.get("quantity", 1), min_value=Decimal("0.01"))
+                except ValueError:
                     qty = Decimal("1.00")
                 total_items += qty
                 try:
-                    price = Decimal(str(itm.get("price", 0)))
-                except (InvalidOperation, TypeError, ValueError):
+                    price = parse_decimal(itm.get("price", 0), min_value=Decimal("0.00"))
+                except ValueError:
                     price = Decimal("0.00")
                 subtotal += price * qty
         grand_total = max(Decimal("0.00"), subtotal - o.discount)
@@ -788,9 +880,10 @@ def shift_open(request):
                     "opening_cash": [None, str(shift.opening_cash)],
                 },
             )
+            sym = BusinessSettings.current().currency_symbol or "₹"
             messages.success(
                 request,
-                f"Shift #{shift.id} opened successfully with ₹{shift.opening_cash:.2f} opening cash.",
+                f"Shift #{shift.id} opened successfully with {sym}{shift.opening_cash:.2f} opening cash.",
             )
             return redirect("billing")
         return render(request, "pos/shift_open.html", {"form": form}, status=400)
@@ -803,7 +896,11 @@ def shift_open(request):
 def day_close(request):
     shift_id = request.GET.get("shift_id")
     if shift_id:
-        shift = get_object_or_404(Shift, pk=shift_id)
+        try:
+            shift_id_int = parse_positive_int(shift_id)
+        except ValueError:
+            raise Http404("Shift not found.")
+        shift = get_object_or_404(Shift, pk=shift_id_int)
     else:
         shift = Shift.current_open()
         if not shift:
@@ -974,9 +1071,11 @@ def billing_history(request):
                 to_date = parsed
     else:
         if raw_from:
-            from_date = parse_date(raw_from)
+            from_date = parse_date_param(request, "from_date")
         if raw_to:
-            to_date = parse_date(raw_to)
+            to_date = parse_date_param(request, "to_date")
+        if from_date and to_date and from_date > to_date:
+            messages.error(request, "From date cannot be after To date.")
 
     bills = Bill.objects.select_related("customer", "created_by").prefetch_related("payments").order_by("-created_at", "-id")
 
@@ -988,9 +1087,11 @@ def billing_history(request):
         )
 
     if from_date:
-        bills = bills.filter(created_at__date__gte=from_date)
+        start_dt, _ = local_day_bounds(from_date)
+        bills = bills.filter(created_at__gte=start_dt)
     if to_date:
-        bills = bills.filter(created_at__date__lte=to_date)
+        _, end_dt = local_day_bounds(to_date)
+        bills = bills.filter(created_at__lt=end_dt)
 
     if status_filter in dict(Bill.STATUS_CHOICES):
         bills = bills.filter(status=status_filter)
@@ -1002,7 +1103,10 @@ def billing_history(request):
 
     if cashier_filter:
         if cashier_filter.isdigit():
-            bills = bills.filter(created_by_id=int(cashier_filter))
+            try:
+                bills = bills.filter(created_by_id=parse_positive_int(cashier_filter))
+            except ValueError:
+                bills = bills.none()
         else:
             bills = bills.filter(created_by__username=cashier_filter)
 
@@ -1129,11 +1233,13 @@ def bill_detail(request, bill_id):
 
     show_tax = bill.gst_percent > 0 and bill.tax_amount > 0
     is_owner = request.user.groups.filter(name="Owner").exists() or request.user.is_superuser
+    is_created = request.GET.get("created") == "1"
 
     return render(request, "pos/bill_detail.html", {
         "bill": bill,
         "business_settings": business_settings,
         "auto_print": auto_print,
+        "is_created": is_created,
         "receipt_mode": mode,
         "is_owner": is_owner,
         "is_duplicate": is_duplicate,
@@ -1331,14 +1437,9 @@ def menu_items(request):
     if query:
         items = items.filter(name__icontains=query)
     if category:
-        items = items.filter(category=category)
+        items = items.filter(category__iexact=category)
 
-    categories = (
-        Product.objects.exclude(category="")
-        .values_list("category", flat=True)
-        .distinct()
-        .order_by("category")
-    )
+    categories = unique_categories_ci(Product.objects.all())
     modifiers = Modifier.objects.all().prefetch_related("products").order_by("name")
     return render(request, "pos/menu_items.html", {
         "items": items,
@@ -1400,21 +1501,19 @@ def save_product_recipe_lines(product, request):
             if not s_id_raw or not q_raw:
                 continue
             try:
-                s_id = int(str(s_id_raw).strip())
-                qty = Decimal(str(q_raw).strip())
-                if qty > Decimal("0"):
-                    lines_to_create.append((s_id, qty))
-            except (ValueError, TypeError, InvalidOperation):
+                s_id = parse_positive_int(s_id_raw)
+                qty = parse_decimal(q_raw, min_value=FOUR_PLACES, precision=FOUR_PLACES)
+                lines_to_create.append((s_id, qty))
+            except (ValueError, TypeError):
                 continue
     elif "recipe_json" in request.POST:
         try:
             rdata = json.loads(request.POST.get("recipe_json", "[]"))
             for r in rdata:
-                s_id = int(r.get("stock_item_id") or r.get("stock_item"))
-                qty = Decimal(str(r.get("qty_per_unit") or r.get("qty")))
-                if qty > Decimal("0"):
-                    lines_to_create.append((s_id, qty))
-        except (ValueError, TypeError, InvalidOperation, json.JSONDecodeError):
+                s_id = parse_positive_int(r.get("stock_item_id") or r.get("stock_item"))
+                qty = parse_decimal(r.get("qty_per_unit") or r.get("qty"), min_value=FOUR_PLACES, precision=FOUR_PLACES)
+                lines_to_create.append((s_id, qty))
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
             pass
 
     has_recipe_submission = (
@@ -1526,15 +1625,29 @@ def menu_item_delete(request, item_id):
         if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
             return JsonResponse({"error": err}, status=400)
         return redirect("menu_items")
+    if Wastage.objects.filter(product=item).exists():
+        err = "This item has wastage history and cannot be deleted. Disable it instead."
+        messages.error(request, err)
+        if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+            return JsonResponse({"error": err}, status=400)
+        return redirect("menu_items")
+    image_storage = item.image.storage if item.image else None
+    image_name = item.image.name if item.image else ""
     try:
         name = item.name
         item.delete()
     except ProtectedError:
-        err = "This item is used in existing sales and cannot be deleted. Disable it instead."
+        err = "This item is referenced by historical records and cannot be deleted. Disable it instead."
         messages.error(request, err)
         if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
             return JsonResponse({"error": err}, status=400)
     else:
+        if image_storage and image_name:
+            try:
+                if image_storage.exists(image_name):
+                    image_storage.delete(image_name)
+            except OSError:
+                pass
         log_audit(request, "DELETE", item, {"name": [name, None]})
         messages.success(request, "Menu item deleted successfully.")
     return redirect("menu_items")
@@ -1546,12 +1659,29 @@ def menu_item_toggle_active(request, item_id):
         return JsonResponse({"error": "POST required"}, status=405)
     item = get_object_or_404(Product, pk=item_id)
     old_active = item.is_active
-    item.is_active = not item.is_active
-    item.save(update_fields=["is_active"])
+    new_active = not old_active
+    is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json"
+    if new_active and item.shortcut_key:
+        conflict = Product.objects.filter(is_active=True, shortcut_key__iexact=item.shortcut_key).exclude(pk=item.pk).first()
+        if conflict:
+            err = f"Cannot enable '{item.name}': shortcut key '{item.shortcut_key}' is already assigned to active item '{conflict.name}'."
+            messages.error(request, err)
+            if is_ajax:
+                return JsonResponse({"ok": False, "error": err}, status=400)
+            return redirect("menu_items")
+    item.is_active = new_active
+    try:
+        item.save(update_fields=["is_active"])
+    except IntegrityError:
+        err = f"Cannot enable '{item.name}': shortcut key '{item.shortcut_key}' conflicts with an active item."
+        messages.error(request, err)
+        if is_ajax:
+            return JsonResponse({"ok": False, "error": err}, status=400)
+        return redirect("menu_items")
     log_audit(request, "UPDATE", item, {"is_active": [old_active, item.is_active]})
     status_str = "enabled" if item.is_active else "disabled"
     messages.success(request, f"Menu item '{item.name}' {status_str}.")
-    if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+    if is_ajax:
         return JsonResponse({"ok": True, "is_active": item.is_active})
     return redirect("menu_items")
 
@@ -1584,10 +1714,17 @@ def menu_item_reorder(request):
     order = data.get("order") or request.POST.getlist("order[]") or request.POST.getlist("order")
     if order:
         if isinstance(order, str):
-            order = [int(x.strip()) for x in order.split(",") if x.strip()]
+            parsed_order = []
+            for x in order.split(","):
+                if x.strip():
+                    try:
+                        parsed_order.append(parse_positive_int(x.strip()))
+                    except ValueError:
+                        continue
+            order = parsed_order
         for idx, item_id in enumerate(order):
             try:
-                Product.objects.filter(pk=int(item_id)).update(sort_order=idx)
+                Product.objects.filter(pk=parse_positive_int(item_id)).update(sort_order=idx)
             except (ValueError, TypeError):
                 continue
         return JsonResponse({"ok": True, "message": "Reordered successfully."})
@@ -1640,9 +1777,22 @@ def menu_items_bulk_price(request):
     action = (data.get("action") or request.POST.get("action") or "preview").lower()
     item_ids = data.get("item_ids") or request.POST.getlist("item_ids[]") or request.POST.getlist("item_ids")
     if isinstance(item_ids, str):
-        item_ids = [int(x.strip()) for x in item_ids.split(",") if x.strip()]
+        parsed_ids = []
+        for x in item_ids.split(","):
+            if x.strip():
+                try:
+                    parsed_ids.append(parse_positive_int(x.strip()))
+                except ValueError:
+                    continue
+        item_ids = parsed_ids
     elif isinstance(item_ids, list):
-        item_ids = [int(x) for x in item_ids if str(x).isdigit()]
+        parsed_ids = []
+        for x in item_ids:
+            try:
+                parsed_ids.append(parse_positive_int(x))
+            except ValueError:
+                continue
+        item_ids = parsed_ids
     else:
         item_ids = []
 
@@ -1659,8 +1809,11 @@ def menu_items_bulk_price(request):
         change_type = "flat"
 
     try:
-        val_dec = Decimal(raw_val)
-    except (InvalidOperation, TypeError, ValueError):
+        if change_type == "percent":
+            val_dec = parse_decimal(raw_val, min_value=Decimal("-99.99"), max_value=Decimal("1000.00"))
+        else:
+            val_dec = parse_decimal(raw_val, min_value=Decimal("-99999.00"), max_value=Decimal("99999.00"))
+    except ValueError:
         return JsonResponse({"error": "Invalid price adjustment value."}, status=400)
 
     items = Product.objects.filter(id__in=item_ids).order_by("sort_order", "name")
@@ -1681,10 +1834,11 @@ def menu_items_bulk_price(request):
         })
 
     if action in ("apply", "confirm"):
-        for p_info in preview:
-            Product.objects.filter(pk=p_info["id"]).update(price=Decimal(p_info["new_price"]))
-            p_obj = Product.objects.get(pk=p_info["id"])
-            log_audit(request, "UPDATE", p_obj, {"price": [p_info["old_price"], p_info["new_price"]]})
+        with transaction.atomic():
+            for p_info in preview:
+                Product.objects.filter(pk=p_info["id"]).update(price=Decimal(p_info["new_price"]))
+                p_obj = Product.objects.get(pk=p_info["id"])
+                log_audit(request, "UPDATE", p_obj, {"price": [p_info["old_price"], p_info["new_price"]]})
         messages.success(request, f"Updated prices for {len(preview)} items.")
         return JsonResponse({"ok": True, "applied": True, "count": len(preview), "preview": preview})
 
@@ -1714,7 +1868,9 @@ def menu_item_duplicate(request, item_id):
     if new_shortcut and Product.objects.filter(is_active=True, shortcut_key__iexact=new_shortcut).exists():
         err = f"Shortcut key '{new_shortcut}' is already in use by another active item."
         messages.error(request, err)
-        return JsonResponse({"error": err}, status=400)
+        if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+            return JsonResponse({"ok": False, "error": err}, status=400)
+        return redirect("menu_items")
 
     duplicate = Product.objects.create(
         name=new_name,
@@ -1750,11 +1906,11 @@ def menu_items_export_csv(request):
     writer.writerow(["name", "category", "price", "cost", "shortcut", "active"])
     for item in Product.objects.all().order_by("sort_order", "name"):
         writer.writerow([
-            item.name,
-            item.category,
+            csv_safe_text(item.name),
+            csv_safe_text(item.category),
             f"{item.price:.2f}",
             f"{item.cost_price:.2f}",
-            item.shortcut_key,
+            csv_safe_text(item.shortcut_key),
             "true" if item.is_active else "false",
         ])
     return response
@@ -1822,9 +1978,7 @@ def menu_items_import_csv(request):
 
         raw_price = row[price_idx].strip() if price_idx < len(row) else ""
         try:
-            price = Decimal(raw_price)
-            if price <= Decimal("0"):
-                raise ValueError("Price must be positive.")
+            price = parse_decimal(raw_price, min_value=Decimal("0.01"))
         except (InvalidOperation, ValueError, TypeError):
             err = f"Line {line_num}: Invalid price '{raw_price}'."
             messages.error(request, err)
@@ -1835,9 +1989,7 @@ def menu_items_import_csv(request):
             raw_cost = row[cost_idx].strip()
             if raw_cost:
                 try:
-                    cost = Decimal(raw_cost)
-                    if cost < Decimal("0"):
-                        raise ValueError("Cost cannot be negative.")
+                    cost = parse_decimal(raw_cost, min_value=Decimal("0.00"))
                 except (InvalidOperation, ValueError, TypeError):
                     err = f"Line {line_num}: Invalid cost price '{raw_cost}'."
                     messages.error(request, err)
@@ -1876,16 +2028,20 @@ def menu_items_import_csv(request):
     with transaction.atomic():
         imported_count = 0
         for item_data in parsed_rows:
-            Product.objects.update_or_create(
-                name=item_data["name"],
-                defaults={
-                    "category": item_data["category"],
-                    "price": item_data["price"],
-                    "cost_price": item_data["cost_price"],
-                    "shortcut_key": item_data["shortcut_key"],
-                    "is_active": item_data["is_active"],
-                },
-            )
+            existing = Product.objects.filter(name=item_data["name"]).order_by("id").first()
+            defaults = {
+                "category": item_data["category"],
+                "price": item_data["price"],
+                "cost_price": item_data["cost_price"],
+                "shortcut_key": item_data["shortcut_key"],
+                "is_active": item_data["is_active"],
+            }
+            if existing:
+                for field, value in defaults.items():
+                    setattr(existing, field, value)
+                existing.save()
+            else:
+                Product.objects.create(name=item_data["name"], **defaults)
             imported_count += 1
 
     messages.success(request, f"Successfully imported {imported_count} menu items.")
@@ -1913,7 +2069,7 @@ def category_rename(request):
         messages.error(request, err)
         return JsonResponse({"error": err}, status=400)
 
-    updated_count = Product.objects.filter(category=old_category).update(category=new_category)
+    updated_count = Product.objects.filter(category__iexact=old_category).update(category=new_category)
     messages.success(request, f"Renamed category '{old_category}' to '{new_category}' across {updated_count} items.")
     if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
         return JsonResponse({"ok": True, "updated": updated_count, "new_category": new_category})
@@ -2063,7 +2219,19 @@ def khata(request):
         for c in page_customers:
             c.ageing = compute_customer_ageing(c)
 
-    business_settings = BusinessSettings.current()
+    if not query and not page_obj.has_other_pages():
+        total_outstanding = sum(
+            (c.outstanding for c in page_customers if c.outstanding > Decimal("0.00")),
+            Decimal("0.00"),
+        )
+    else:
+        total_outstanding = (
+            Customer.objects.filter(is_active=True)
+            .with_outstanding()
+            .filter(outstanding__gt=Decimal("0.00"))
+            .aggregate(s=Sum("outstanding"))["s"]
+            or Decimal("0.00")
+        )
 
     return render(
         request,
@@ -2075,7 +2243,7 @@ def khata(request):
             "has_dues": only_dues in ("1", "true", "yes", "on"),
             "selected_sort": sort_param,
             "payment_methods": KhataTransaction.METHOD_CHOICES,
-            "business_settings": business_settings,
+            "total_outstanding": total_outstanding,
         },
     )
 
@@ -2287,9 +2455,10 @@ def customer_delete(request, customer_id):
     if request.method == "POST":
         customer = get_object_or_404(Customer, pk=customer_id)
         if customer.balance != Decimal("0.00"):
+            currency_sym = BusinessSettings.current().currency_symbol or "₹"
             messages.error(
                 request,
-                f"Cannot archive customer {customer.name} with outstanding balance of ₹{customer.balance:.2f}. Balance must be settled first.",
+                f"Cannot archive customer {customer.name} with outstanding balance of {currency_sym}{customer.balance:.2f}. Balance must be settled first.",
             )
             return redirect("customers")
         customer.is_active = False
@@ -2305,7 +2474,7 @@ def khata_payment(request, customer_id):
     if request.method != "POST":
         return redirect("khata")
 
-    customer = get_object_or_404(Customer, pk=customer_id)
+    customer = get_object_or_404(Customer.objects.select_for_update(), pk=customer_id)
 
     next_url = request.POST.get("next", "").strip()
     redirect_target = (
@@ -2313,35 +2482,39 @@ def khata_payment(request, customer_id):
         if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()})
         else "khata"
     )
+    is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json"
 
     raw_amount = request.POST.get("amount")
     try:
         amount = parse_decimal(raw_amount, min_value=TWO_PLACES)
     except (ValueError, InvalidOperation) as exc:
         messages.error(request, str(exc))
+        if is_ajax:
+            return JsonResponse({"ok": False, "error": str(exc)}, status=400)
         return redirect(redirect_target)
 
+    currency_sym = BusinessSettings.current().currency_symbol or "₹"
     outstanding = customer.balance
     if amount > outstanding:
-        messages.error(
-            request,
-            f"Payment amount of ₹{amount:.2f} exceeds outstanding balance of ₹{outstanding:.2f}.",
-        )
+        err = f"Payment amount of {currency_sym}{amount:.2f} exceeds outstanding balance of {currency_sym}{outstanding:.2f}."
+        messages.error(request, err)
+        if is_ajax:
+            return JsonResponse({"ok": False, "error": err}, status=400)
         return redirect(redirect_target)
 
     raw_method = (request.POST.get("method") or "").strip().upper()
     if not raw_method:
         err = "Payment method is required."
         messages.error(request, err)
-        if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
-            return JsonResponse({"error": err}, status=400)
+        if is_ajax:
+            return JsonResponse({"ok": False, "error": err}, status=400)
         return redirect(redirect_target)
 
     if raw_method not in dict(KhataTransaction.METHOD_CHOICES):
         err = f"Invalid payment method: {raw_method}. Must be CASH, UPI, or CARD."
         messages.error(request, err)
-        if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
-            return JsonResponse({"error": err}, status=400)
+        if is_ajax:
+            return JsonResponse({"ok": False, "error": err}, status=400)
         return redirect(redirect_target)
 
     note = request.POST.get("note", "").strip() or "Payment received"
@@ -2361,9 +2534,9 @@ def khata_payment(request, customer_id):
     )
     messages.success(
         request,
-        f"Payment of ₹{amount:.2f} ({payment.get_method_display()}) recorded for {customer.name}. New balance: ₹{new_balance:.2f}.",
+        f"Payment of {currency_sym}{amount:.2f} ({payment.get_method_display()}) recorded for {customer.name}. New balance: {currency_sym}{new_balance:.2f}.",
     )
-    if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+    if is_ajax:
         return JsonResponse({
             "ok": True,
             "amount": str(amount),
@@ -2391,7 +2564,11 @@ def expenses(request):
         )
     if category:
         if category.isdigit():
-            expense_list = expense_list.filter(Q(category_id=int(category)) | Q(category__name=category))
+            try:
+                cat_id = parse_positive_int(category)
+                expense_list = expense_list.filter(Q(category_id=cat_id) | Q(category__name=category))
+            except ValueError:
+                expense_list = expense_list.filter(category__name=category)
         else:
             expense_list = expense_list.filter(category__name=category)
     if parsed_date:
@@ -2399,11 +2576,16 @@ def expenses(request):
     elif selected_month:
         try:
             m_parts = selected_month.split("-")
+            if len(m_parts) != 2:
+                raise ValueError("Invalid month format")
             m_year = int(m_parts[0])
             m_month = int(m_parts[1])
+            if not (1 <= m_year <= 9999 and 1 <= m_month <= 12):
+                raise ValueError("Month out of range")
             expense_list = expense_list.filter(expense_date__year=m_year, expense_date__month=m_month)
         except (ValueError, IndexError):
-            pass
+            messages.error(request, "Enter a valid month (YYYY-MM).")
+            selected_month = ""
 
     today = timezone.localdate()
     filtered_total = expense_list.aggregate(v=Sum("amount"))["v"] or Decimal("0")
@@ -2508,8 +2690,16 @@ def expense_edit(request, expense_id):
 def expense_delete(request, expense_id):
     if request.method == "POST":
         expense = get_object_or_404(Expense, pk=expense_id)
+        receipt_storage = expense.receipt_image.storage if expense.receipt_image else None
+        receipt_name = expense.receipt_image.name if expense.receipt_image else ""
         log_audit(request, "DELETE", expense, {"amount": [str(expense.amount), None]})
         expense.delete()
+        if receipt_storage and receipt_name:
+            try:
+                if receipt_storage.exists(receipt_name):
+                    receipt_storage.delete(receipt_name)
+            except OSError:
+                pass
         messages.success(request, "Expense deleted.")
     return redirect("expenses")
 
@@ -2518,7 +2708,8 @@ def expense_delete(request, expense_id):
 def dashboard(request):
     process_recurring_expenses()
     today = timezone.localdate()
-    today_bills = Bill.objects.filter(created_at__date=today, status=Bill.STATUS_ACTIVE)
+    day_start, day_end = local_day_bounds(today)
+    today_bills = Bill.objects.filter(created_at__gte=day_start, created_at__lt=day_end, status=Bill.STATUS_ACTIVE)
     bill_totals = today_bills.aggregate(
         sales=Sum("grand_total"),
         discounts=Sum("discount"),
@@ -2527,7 +2718,8 @@ def dashboard(request):
     total_discounts = bill_totals["discounts"] or Decimal("0")
 
     payment_totals = BillPayment.objects.filter(
-        bill__created_at__date=today,
+        bill__created_at__gte=day_start,
+        bill__created_at__lt=day_end,
         bill__status=Bill.STATUS_ACTIVE,
     ).aggregate(
         cash=Sum("amount", filter=Q(method=Bill.CASH)),
@@ -2553,9 +2745,10 @@ def dashboard(request):
         card_sales += legacy_totals["card"] or Decimal("0")
         khata_sales += legacy_totals["khata"] or Decimal("0")
 
-    products_sold = (
-        BillItem.objects.filter(bill__created_at__date=today, bill__status=Bill.STATUS_ACTIVE)
-        .values("item_name", "menu_item__category")
+    products_sold_raw = (
+        BillItem.objects.filter(bill__created_at__gte=day_start, bill__created_at__lt=day_end, bill__status=Bill.STATUS_ACTIVE)
+        .annotate(effective_category=Coalesce(NullIf("category_snapshot", Value("")), "menu_item__category"))
+        .values("item_name", "effective_category")
         .annotate(
             quantity_sold=Sum("quantity"),
             selling_amount=Sum("total"),
@@ -2563,6 +2756,17 @@ def dashboard(request):
         )
         .order_by("item_name")
     )
+    products_sold = [
+        {
+            "item_name": row["item_name"],
+            "category": row["effective_category"] or "",
+            "menu_item__category": row["effective_category"] or "",
+            "quantity_sold": row["quantity_sold"],
+            "selling_amount": row["selling_amount"],
+            "profit": row["profit"],
+        }
+        for row in products_sold_raw
+    ]
     total_quantity = sum((row["quantity_sold"] for row in products_sold), Decimal("0"))
     item_profit = sum((row["profit"] for row in products_sold), Decimal("0"))
     total_profit = item_profit - total_discounts
@@ -2580,8 +2784,11 @@ def dashboard(request):
 
     top_products = sorted(products_sold, key=lambda row: row["selling_amount"], reverse=True)[:5]
     low_stock = Product.objects.filter(is_active=True, stock_tracked=True, stock__lte=low_stock_threshold)
-    customers_with_outstanding = Customer.objects.with_outstanding()
-    total_outstanding = customers_with_outstanding.aggregate(total=Sum("outstanding"))["total"] or Decimal("0")
+    customers_with_outstanding = Customer.objects.filter(is_active=True).with_outstanding()
+    total_outstanding = (
+        customers_with_outstanding.filter(outstanding__gt=Decimal("0.00")).aggregate(total=Sum("outstanding"))["total"]
+        or Decimal("0")
+    )
     return render(request, "pos/dashboard.html", {
         "products_sold": products_sold,
         "top_products": top_products,
@@ -2637,9 +2844,10 @@ def report_date_range(request):
 
 
 def report_bills(from_date, to_date):
+    start_dt, end_dt = local_day_bounds(from_date, to_date)
     return Bill.objects.filter(
-        created_at__date__gte=from_date,
-        created_at__date__lte=to_date,
+        created_at__gte=start_dt,
+        created_at__lt=end_dt,
         status=Bill.STATUS_ACTIVE,
     ).select_related("customer", "created_by").prefetch_related("items__menu_item", "payments").order_by("created_at", "bill_number")
 
@@ -2689,10 +2897,11 @@ def report_context(bills, from_date, to_date, request=None):
     # Items & Categories calculation
     bill_items_qs = BillItem.objects.filter(bill__in=bills).annotate(
         line_cost=ExpressionWrapper(F("cost_price") * F("quantity"), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        effective_category=Coalesce(NullIf("category_snapshot", Value("")), "menu_item__category"),
     )
 
     items_grouped = (
-        bill_items_qs.values("item_name", "menu_item__category")
+        bill_items_qs.values("item_name", "effective_category")
         .annotate(
             quantity=Sum("quantity"),
             revenue=Sum("total"),
@@ -2721,7 +2930,7 @@ def report_context(bills, from_date, to_date, request=None):
 
         items_report.append({
             "name": row["item_name"],
-            "category": row["menu_item__category"] or "Uncategorized",
+            "category": row["effective_category"] or "Uncategorized",
             "quantity": qty,
             "revenue": rev,
             "cost": cost,
@@ -2738,7 +2947,7 @@ def report_context(bills, from_date, to_date, request=None):
     }
 
     categories_grouped = (
-        bill_items_qs.values("menu_item__category")
+        bill_items_qs.values("effective_category")
         .annotate(
             quantity=Sum("quantity"),
             revenue=Sum("total"),
@@ -2754,7 +2963,7 @@ def report_context(bills, from_date, to_date, request=None):
     total_cats_profit = Decimal("0.00")
 
     for row in categories_grouped:
-        cat_name = row["menu_item__category"] or "Uncategorized"
+        cat_name = row["effective_category"] or "Uncategorized"
         qty = row["quantity"] or Decimal("0.00")
         rev = row["revenue"] or Decimal("0.00")
         cost = row["cost"] or Decimal("0.00")
@@ -2798,10 +3007,11 @@ def report_context(bills, from_date, to_date, request=None):
         })
 
     # Cashiers calculation
+    range_start_dt, range_end_dt = local_day_bounds(from_date, to_date)
     void_bills = Bill.objects.filter(
         status=Bill.STATUS_VOID,
-        created_at__date__gte=from_date,
-        created_at__date__lte=to_date,
+        created_at__gte=range_start_dt,
+        created_at__lt=range_end_dt,
     )
     active_cashier_ids = set(bills.values_list("created_by", flat=True))
     void_cashier_ids = set(void_bills.values_list("created_by", flat=True))
@@ -2928,8 +3138,8 @@ def report_context(bills, from_date, to_date, request=None):
 
     wastage_qs = (
         Wastage.objects.filter(
-            created_at__date__gte=from_date,
-            created_at__date__lte=to_date,
+            created_at__gte=range_start_dt,
+            created_at__lt=range_end_dt,
         )
         .annotate(w_day=TruncDate("created_at"))
         .values("w_day")
@@ -2994,8 +3204,8 @@ def report_context(bills, from_date, to_date, request=None):
     # Wastage breakdown by reason for the date range
     wastage_by_reason_qs = (
         Wastage.objects.filter(
-            created_at__date__gte=from_date,
-            created_at__date__lte=to_date,
+            created_at__gte=range_start_dt,
+            created_at__lt=range_end_dt,
         )
         .values("reason")
         .annotate(
@@ -3057,20 +3267,20 @@ def report_context(bills, from_date, to_date, request=None):
         "payments_report": payments_report,
         "cashiers_report": cashiers_report,
         "cashiers_totals": cashiers_totals,
-        "hourly_labels": json.dumps(hourly_labels),
-        "hourly_values": json.dumps(hourly_values),
+        "hourly_labels": hourly_labels,
+        "hourly_values": hourly_values,
         "hourly_table": hourly_table,
         "peak_hour": hourly_labels[peak_hour],
         "profit_report": profit_report,
         "profit_totals": profit_totals,
         "wastage_reason_summary": wastage_reason_summary,
         "total_wastage": tot_p_wastage,
-        "sales_chart_labels": json.dumps([row["sale_day"].strftime("%d %b %Y") for row in daily_sales]),
-        "sales_chart_values": json.dumps([float(row["sales"] or 0) for row in daily_sales]),
-        "payment_chart_labels": json.dumps([label for _, label in chart_methods]),
-        "payment_chart_values": json.dumps([
+        "sales_chart_labels": [row["sale_day"].strftime("%d %b %Y") for row in daily_sales],
+        "sales_chart_values": [float(row["sales"] or 0) for row in daily_sales],
+        "payment_chart_labels": [label for _, label in chart_methods],
+        "payment_chart_values": [
             float(method_totals.get(method, 0)) for method, _ in chart_methods
-        ]),
+        ],
         "business_settings": BusinessSettings.current(),
     }
 
@@ -3079,7 +3289,13 @@ def report_context(bills, from_date, to_date, request=None):
 def export_sales_csv(request):
     from_date, to_date, date_error = report_date_range(request)
     if date_error:
-        return JsonResponse({"error": date_error}, status=400)
+        if (
+            request.headers.get("x-requested-with") == "XMLHttpRequest"
+            or "application/json" in request.headers.get("Accept", "")
+        ):
+            return JsonResponse({"ok": False, "error": date_error}, status=400)
+        messages.error(request, date_error)
+        return redirect("reports")
 
     tab = request.GET.get("tab", "sales").strip().lower()
     bills = report_bills(from_date, to_date).prefetch_related("payments", "items__menu_item", "created_by")
@@ -3096,8 +3312,8 @@ def export_sales_csv(request):
         writer.writerow(["Item Name", "Category", "Quantity Sold", "Revenue", "Cost", "Profit", "Margin %"])
         for itm in context["items_report"]:
             writer.writerow([
-                itm["name"],
-                itm["category"],
+                csv_safe_text(itm["name"]),
+                csv_safe_text(itm["category"]),
                 f"{itm['quantity']:.2f}",
                 f"{itm['revenue']:.2f}",
                 f"{itm['cost']:.2f}",
@@ -3122,7 +3338,7 @@ def export_sales_csv(request):
         writer.writerow(["Category", "Quantity Sold", "Revenue", "Cost", "Profit", "Margin %"])
         for cat in context["categories_report"]:
             writer.writerow([
-                cat["category"],
+                csv_safe_text(cat["category"]),
                 f"{cat['quantity']:.2f}",
                 f"{cat['revenue']:.2f}",
                 f"{cat['cost']:.2f}",
@@ -3146,7 +3362,7 @@ def export_sales_csv(request):
         writer.writerow(["Cashier", "Bills", "Revenue", "Voids", "Average Bill"])
         for c in context["cashiers_report"]:
             writer.writerow([
-                c["cashier_name"],
+                csv_safe_text(c["cashier_name"]),
                 c["bills"],
                 f"{c['revenue']:.2f}",
                 c["voids"],
@@ -3168,7 +3384,7 @@ def export_sales_csv(request):
         writer.writerow(["Hour", "Bills", "Revenue"])
         for h in context["hourly_table"]:
             writer.writerow([
-                h["hour_label"],
+                csv_safe_text(h["hour_label"]),
                 h["bills"],
                 f"{h['revenue']:.2f}",
             ])
@@ -3183,7 +3399,7 @@ def export_sales_csv(request):
     elif tab == "profit":
         response = render_csv_response(f"cafe_profit_{date_suffix}")
         writer = csv.writer(response)
-        writer.writerow(["Date", "Revenue", "Cost", "Discounts", "Expenses", "Net Profit", "Margin %"])
+        writer.writerow(["Date", "Revenue", "Cost", "Discounts", "Expenses", "Wastage", "Net Profit", "Margin %"])
         for p in context["profit_report"]:
             writer.writerow([
                 p["date"].strftime("%d-%m-%Y"),
@@ -3191,6 +3407,7 @@ def export_sales_csv(request):
                 f"{p['cost']:.2f}",
                 f"{p['discounts']:.2f}",
                 f"{p['expenses']:.2f}",
+                f"{p['wastage']:.2f}",
                 f"{p['profit']:.2f}",
                 f"{p['margin']:.2f}%",
             ])
@@ -3201,6 +3418,7 @@ def export_sales_csv(request):
             f"{context['profit_totals']['cost']:.2f}",
             f"{context['profit_totals']['discounts']:.2f}",
             f"{context['profit_totals']['expenses']:.2f}",
+            f"{context['profit_totals']['wastage']:.2f}",
             f"{context['profit_totals']['profit']:.2f}",
             f"{context['profit_totals']['margin']:.2f}%",
         ])
@@ -3212,7 +3430,7 @@ def export_sales_csv(request):
         writer.writerow(["Payment Method", "Amount", "Share %"])
         for p in context["payments_report"]:
             writer.writerow([
-                p["label"],
+                csv_safe_text(p["label"]),
                 f"{p['amount']:.2f}",
                 f"{p['share']:.2f}%",
             ])
@@ -3242,26 +3460,54 @@ def export_sales_csv(request):
             else:
                 payment_str = bill.get_payment_method_display()
 
-            for item in bill.items.all():
-                item_profit = (item.price - item.cost_price) * item.quantity
+            local_created = timezone.localtime(bill.created_at)
+            date_str = local_created.strftime("%d-%m-%Y")
+            time_str = local_created.strftime("%I:%M %p")
+            items_list = list(bill.items.all())
+
+            if not items_list:
                 writer.writerow([
-                    bill.bill_number,
+                    csv_safe_text(bill.bill_number),
                     token_str,
-                    timezone.localtime(bill.created_at).strftime("%d-%m-%Y"),
-                    timezone.localtime(bill.created_at).strftime("%I:%M %p"),
-                    cashier_name,
-                    customer_name,
-                    item.item_name,
-                    item.menu_item.category,
-                    item.quantity,
-                    item.price,
-                    item.cost_price,
-                    item_profit,
-                    item.total,
-                    bill.subtotal,
-                    bill.discount,
-                    bill.grand_total,
-                    payment_str,
+                    date_str,
+                    time_str,
+                    csv_safe_text(cashier_name),
+                    csv_safe_text(customer_name),
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    f"{bill.subtotal:.2f}",
+                    f"{bill.discount:.2f}",
+                    f"{bill.grand_total:.2f}",
+                    csv_safe_text(payment_str),
+                ])
+                continue
+
+            for idx, item in enumerate(items_list):
+                item_profit = ((item.price - item.cost_price) * item.quantity).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                cat_name = item.category_snapshot or (item.menu_item.category if item.menu_item_id else "")
+                writer.writerow([
+                    csv_safe_text(bill.bill_number),
+                    token_str,
+                    date_str,
+                    time_str,
+                    csv_safe_text(cashier_name),
+                    csv_safe_text(customer_name),
+                    csv_safe_text(item.item_name),
+                    csv_safe_text(cat_name),
+                    f"{item.quantity:.2f}",
+                    f"{item.price:.2f}",
+                    f"{item.cost_price:.2f}",
+                    f"{item_profit:.2f}",
+                    f"{item.total:.2f}",
+                    f"{bill.subtotal:.2f}" if idx == 0 else "",
+                    f"{bill.discount:.2f}" if idx == 0 else "",
+                    f"{bill.grand_total:.2f}" if idx == 0 else "",
+                    csv_safe_text(payment_str) if idx == 0 else "",
                 ])
 
         payment_totals = BillPayment.objects.filter(bill__in=bills).aggregate(
@@ -3432,6 +3678,16 @@ def settings_page(request):
         form = BusinessSettingsForm(instance=current_settings)
 
     last_backup = get_backup_info()
+    from django.db import connection
+    db_engine = f"{connection.vendor.title()}"
+    if connection.vendor == "sqlite":
+        try:
+            with connection.cursor() as cursor:
+                jm = cursor.execute("PRAGMA journal_mode;").fetchone()
+                mode = (jm[0] if jm else "default").upper()
+                db_engine = f"SQLite ({mode} mode)"
+        except Exception:
+            db_engine = "SQLite"
     return render(
         request,
         "pos/settings.html",
@@ -3440,6 +3696,8 @@ def settings_page(request):
             "business_settings": current_settings,
             "last_backup": last_backup,
             "backup_directory": str(get_backup_dir()),
+            "timezone_name": django_settings.TIME_ZONE,
+            "db_engine": db_engine,
         },
     )
 
@@ -3624,7 +3882,10 @@ def audit_logs(request):
 
     if user_param:
         if user_param.isdigit():
-            logs = logs.filter(Q(actor_id=int(user_param)) | Q(actor__username__iexact=user_param))
+            try:
+                logs = logs.filter(Q(actor_id=parse_positive_int(user_param)) | Q(actor__username__iexact=user_param))
+            except ValueError:
+                logs = logs.filter(actor__username__iexact=user_param)
         else:
             logs = logs.filter(actor__username__iexact=user_param)
 
@@ -3635,20 +3896,16 @@ def audit_logs(request):
         logs = logs.filter(model_name__iexact=model_param)
 
     if from_date_str:
-        try:
-            from_d = parse_date(from_date_str)
-            if from_d:
-                logs = logs.filter(timestamp__date__gte=from_d)
-        except (ValueError, TypeError):
-            pass
+        from_d = parse_date_param(request, "from_date") if "from_date" in request.GET else parse_date_param(request, "date_from")
+        if from_d:
+            start_dt, _ = local_day_bounds(from_d)
+            logs = logs.filter(timestamp__gte=start_dt)
 
     if to_date_str:
-        try:
-            to_d = parse_date(to_date_str)
-            if to_d:
-                logs = logs.filter(timestamp__date__lte=to_d)
-        except (ValueError, TypeError):
-            pass
+        to_d = parse_date_param(request, "to_date") if "to_date" in request.GET else parse_date_param(request, "date_to")
+        if to_d:
+            _, end_dt = local_day_bounds(to_d)
+            logs = logs.filter(timestamp__lt=end_dt)
 
     all_users = User.objects.filter(pos_audit_logs__isnull=False).distinct().order_by("username")
     all_actions = (
@@ -3861,7 +4118,10 @@ def purchase_list(request):
 
     supplier_filter = request.GET.get("supplier", "").strip()
     if supplier_filter and supplier_filter.isdigit():
-        purchases = purchases.filter(supplier_id=int(supplier_filter))
+        try:
+            purchases = purchases.filter(supplier_id=parse_positive_int(supplier_filter))
+        except ValueError:
+            purchases = purchases.none()
 
     from_date = parse_date_param(request, "from_date") or parse_date_param(request, "date_from")
     if from_date:
@@ -3959,26 +4219,20 @@ def purchase_create(request):
                 line_errors.append(f"Line {idx}: Stock item is required.")
                 continue
             try:
-                stock_item_obj = StockItem.objects.get(pk=int(s_id))
+                stock_item_obj = StockItem.objects.get(pk=parse_positive_int(s_id))
             except (StockItem.DoesNotExist, ValueError, TypeError):
                 line_errors.append(f"Line {idx}: Invalid stock item.")
                 continue
 
             try:
-                qty = Decimal(str(row.get("qty", "")))
-                if qty <= Decimal("0"):
-                    line_errors.append(f"Line {idx}: Quantity must be greater than zero.")
-                    continue
-            except (InvalidOperation, ValueError, TypeError):
+                qty = parse_decimal(row.get("qty", ""), min_value=Decimal("0.01"))
+            except ValueError:
                 line_errors.append(f"Line {idx}: Invalid quantity.")
                 continue
 
             try:
-                unit_cost = Decimal(str(row.get("unit_cost", "")))
-                if unit_cost < Decimal("0"):
-                    line_errors.append(f"Line {idx}: Unit cost cannot be negative.")
-                    continue
-            except (InvalidOperation, ValueError, TypeError):
+                unit_cost = parse_decimal(row.get("unit_cost", ""), min_value=Decimal("0.00"))
+            except ValueError:
                 line_errors.append(f"Line {idx}: Invalid unit cost.")
                 continue
 
@@ -4208,9 +4462,11 @@ def wastage_list(request):
     from_date = parse_date_param(request, "from_date")
     to_date = parse_date_param(request, "to_date")
     if from_date:
-        wastage_qs = wastage_qs.filter(created_at__date__gte=from_date)
+        start_dt, _ = local_day_bounds(from_date)
+        wastage_qs = wastage_qs.filter(created_at__gte=start_dt)
     if to_date:
-        wastage_qs = wastage_qs.filter(created_at__date__lte=to_date)
+        _, end_dt = local_day_bounds(to_date)
+        wastage_qs = wastage_qs.filter(created_at__lt=end_dt)
 
     # Search filter
     q = request.GET.get("q", "").strip()
@@ -4291,8 +4547,8 @@ def wastage_create(request):
     # Owner-only check for corrections or negative quantity
     raw_reason = request.POST.get("reason", "").strip().upper()
     try:
-        raw_qty = Decimal(str(request.POST.get("quantity", "0")).strip())
-    except Exception:
+        raw_qty = parse_decimal(request.POST.get("quantity", "0"), min_value=Decimal("-99999.00"), max_value=Decimal("99999.00"))
+    except ValueError:
         raw_qty = None
 
     if not is_owner and (raw_reason == Wastage.REASON_CORRECTION or (raw_qty is not None and raw_qty <= Decimal("0.00"))):
@@ -4325,7 +4581,13 @@ def wastage_create(request):
         if product:
             # Current cost price snapshot
             unit_cost = product.cost_price or Decimal("0.00")
-            cost = (qty * unit_cost).quantize(TWO_PLACES)
+            cost = (qty * unit_cost).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            if abs(cost) > MAX_DECIMAL_LIMIT:
+                err = "Calculated wastage cost exceeds maximum allowed value."
+                if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+                    return JsonResponse({"ok": False, "error": err}, status=400)
+                messages.error(request, err)
+                return redirect("wastage")
 
             # Deduct stock if tracked
             if product.stock_tracked:
@@ -4340,7 +4602,15 @@ def wastage_create(request):
                 for rl in rlines:
                     si = locked_sis.get(rl.stock_item_id)
                     if si:
-                        si.current_qty = (si.current_qty - (rl.qty_per_unit * qty)).quantize(TWO_PLACES)
+                        new_si_qty = (si.current_qty - (rl.qty_per_unit * qty)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                        if abs(new_si_qty) > MAX_DECIMAL_LIMIT:
+                            transaction.set_rollback(True)
+                            err = "Ingredient stock calculation out of range."
+                            if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+                                return JsonResponse({"ok": False, "error": err}, status=400)
+                            messages.error(request, err)
+                            return redirect("wastage")
+                        si.current_qty = new_si_qty
                         si.save(update_fields=["current_qty"])
 
             wastage = Wastage.objects.create(
@@ -4354,11 +4624,25 @@ def wastage_create(request):
         else:
             # Raw material stock item
             unit_cost = stock_item.cost_per_unit or Decimal("0.00")
-            cost = (qty * unit_cost).quantize(TWO_PLACES)
+            cost = (qty * unit_cost).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            if abs(cost) > MAX_DECIMAL_LIMIT:
+                err = "Calculated wastage cost exceeds maximum allowed value."
+                if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+                    return JsonResponse({"ok": False, "error": err}, status=400)
+                messages.error(request, err)
+                return redirect("wastage")
 
             # Deduct raw material stock
             si = StockItem.objects.select_for_update().get(pk=stock_item.pk)
-            si.current_qty = (si.current_qty - qty).quantize(TWO_PLACES)
+            new_si_qty = (si.current_qty - qty).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            if abs(new_si_qty) > MAX_DECIMAL_LIMIT:
+                transaction.set_rollback(True)
+                err = "Stock calculation out of range."
+                if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json":
+                    return JsonResponse({"ok": False, "error": err}, status=400)
+                messages.error(request, err)
+                return redirect("wastage")
+            si.current_qty = new_si_qty
             si.save(update_fields=["current_qty"])
 
             wastage = Wastage.objects.create(
@@ -4479,8 +4763,10 @@ def daily_summary(request):
             target_date = today
 
     # 1. Bills & Sales on target_date
+    day_start, day_end = local_day_bounds(target_date)
     bills = Bill.objects.filter(
-        created_at__date=target_date,
+        created_at__gte=day_start,
+        created_at__lt=day_end,
         status=Bill.STATUS_ACTIVE,
     )
     total_bills = bills.count()
@@ -4525,7 +4811,8 @@ def daily_summary(request):
     )
     total_cogs = bill_items_qs.aggregate(s=Sum("line_cost"))["s"] or Decimal("0.00")
     wastage_cost = Wastage.objects.filter(
-        created_at__date=target_date,
+        created_at__gte=day_start,
+        created_at__lt=day_end,
     ).aggregate(s=Sum("cost"))["s"] or Decimal("0.00")
 
     net_profit = total_sales - total_cogs - total_expenses - wastage_cost
@@ -4568,20 +4855,20 @@ def daily_summary(request):
     )
     total_dues = customer_dues + supplier_dues
 
-    # 7. Formatted Summary Text
+    # 7. Formatted Summary Text & WhatsApp Link
+    bs = BusinessSettings.current()
+    sym = bs.currency_symbol or "₹"
     formatted_date = target_date.strftime("%d %b %Y")
     summary_text = (
         f"📊 Cafe POS Daily Summary ({formatted_date})\n"
-        f"Sales: ₹{total_sales:.2f} ({total_bills} bills)\n"
-        f"Payments: Cash ₹{cash_sales:.2f} | UPI ₹{upi_sales:.2f} | Khata ₹{khata_sales:.2f}\n"
-        f"Expenses: ₹{total_expenses:.2f}\n"
-        f"Net Profit: ₹{net_profit:.2f}\n"
+        f"Sales: {sym}{total_sales:.2f} ({total_bills} bills)\n"
+        f"Payments: Cash {sym}{cash_sales:.2f} | UPI {sym}{upi_sales:.2f} | Khata {sym}{khata_sales:.2f}\n"
+        f"Expenses: {sym}{total_expenses:.2f}\n"
+        f"Net Profit: {sym}{net_profit:.2f}\n"
         f"Top Items: {top_items_str}\n"
-        f"Dues: Khata ₹{customer_dues:.2f} | Supplier ₹{supplier_dues:.2f} (Total: ₹{total_dues:.2f})"
+        f"Dues: Khata {sym}{customer_dues:.2f} | Supplier {sym}{supplier_dues:.2f} (Total: {sym}{total_dues:.2f})"
     )
 
-    # 8. WhatsApp Link (using owner's phone from settings)
-    bs = BusinessSettings.current()
     raw_phone = bs.phone or ""
     clean_phone = re.sub(r"[^\d]", "", raw_phone)
     encoded_text = urllib.parse.quote(summary_text)

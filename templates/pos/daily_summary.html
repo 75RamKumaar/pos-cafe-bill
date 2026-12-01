@@ -24,49 +24,49 @@
 <div class="grid" style="margin-bottom:24px;">
     <div class="card stat">
         <div class="stat-label">{% trans "Sales" %}</div>
-        <div class="stat-value">₹{{ total_sales|floatformat:2 }}</div>
+        <div class="stat-value">{{ business_settings.currency_symbol }}{{ total_sales|floatformat:2 }}</div>
         <div class="stat-note">{{ total_bills }} {% trans "completed bills" %}</div>
     </div>
     <div class="card stat">
         <div class="stat-label">{% trans "Expenses" %}</div>
-        <div class="stat-value" style="color:var(--danger, #c63d3d);">₹{{ total_expenses|floatformat:2 }}</div>
+        <div class="stat-value" style="color:var(--danger, #b82e2e);">{{ business_settings.currency_symbol }}{{ total_expenses|floatformat:2 }}</div>
         <div class="stat-note">{% trans "Operating costs" %}</div>
     </div>
     <div class="card stat">
         <div class="stat-label">{% trans "Net Profit" %}</div>
-        <div class="stat-value" style="color:{% if net_profit >= 0 %}var(--success, #16855b){% else %}var(--danger, #c63d3d){% endif %};">₹{{ net_profit|floatformat:2 }}</div>
+        <div class="stat-value" style="color:{% if net_profit >= 0 %}var(--success, #12734d){% else %}var(--danger, #b82e2e){% endif %};">{{ business_settings.currency_symbol }}{{ net_profit|floatformat:2 }}</div>
         <div class="stat-note">{% trans "Sales - COGS - Expenses" %}</div>
     </div>
     <div class="card stat">
         <div class="stat-label">{% trans "Total Dues" %}</div>
-        <div class="stat-value" style="color:var(--warning, #a96b10);">₹{{ total_dues|floatformat:2 }}</div>
-        <div class="stat-note">Khata: ₹{{ customer_dues|floatformat:2 }} | Sup: ₹{{ supplier_dues|floatformat:2 }}</div>
+        <div class="stat-value" style="color:var(--warning, #8c5308);">{{ business_settings.currency_symbol }}{{ total_dues|floatformat:2 }}</div>
+        <div class="stat-note">Khata: {{ business_settings.currency_symbol }}{{ customer_dues|floatformat:2 }} | Sup: {{ business_settings.currency_symbol }}{{ supplier_dues|floatformat:2 }}</div>
     </div>
 </div>
 
-<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:20px;margin-bottom:24px;">
+<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(300px, 1fr));gap:20px;margin-bottom:24px;">
     <!-- Payments Breakdown -->
     <div class="card" style="margin-bottom:0;">
         <h3 style="margin-top:0;margin-bottom:14px;">💳 {% trans "Payment Collection" %}</h3>
         <div class="row">
             <span>{% trans "Cash" %}</span>
-            <b>₹{{ cash_sales|floatformat:2 }}</b>
+            <b>{{ business_settings.currency_symbol }}{{ cash_sales|floatformat:2 }}</b>
         </div>
         <div class="row">
             <span>{% trans "UPI" %}</span>
-            <b>₹{{ upi_sales|floatformat:2 }}</b>
+            <b>{{ business_settings.currency_symbol }}{{ upi_sales|floatformat:2 }}</b>
         </div>
         <div class="row">
             <span>{% trans "Khata Credit" %}</span>
-            <b>₹{{ khata_sales|floatformat:2 }}</b>
+            <b>{{ business_settings.currency_symbol }}{{ khata_sales|floatformat:2 }}</b>
         </div>
         <div class="row">
             <span>{% trans "Card" %}</span>
-            <b>₹{{ card_sales|floatformat:2 }}</b>
+            <b>{{ business_settings.currency_symbol }}{{ card_sales|floatformat:2 }}</b>
         </div>
         <div class="row" style="font-weight:900;border-top:2px solid var(--line);margin-top:4px;padding-top:10px;">
             <span>{% trans "Total Payments" %}</span>
-            <span style="color:var(--brand-strong);">₹{{ total_sales|floatformat:2 }}</span>
+            <span style="color:var(--brand-strong);">{{ business_settings.currency_symbol }}{{ total_sales|floatformat:2 }}</span>
         </div>
     </div>
 
@@ -75,26 +75,26 @@
         <h3 style="margin-top:0;margin-bottom:14px;">📈 {% trans "P&L Breakdown" %}</h3>
         <div class="row">
             <span>{% trans "Gross Sales Revenue" %}</span>
-            <b>₹{{ total_sales|floatformat:2 }}</b>
+            <b>{{ business_settings.currency_symbol }}{{ total_sales|floatformat:2 }}</b>
         </div>
         <div class="row">
             <span class="muted">{% trans "Cost of Goods (COGS)" %}</span>
-            <span class="muted">- ₹{{ total_cogs|floatformat:2 }}</span>
+            <span class="muted">- {{ business_settings.currency_symbol }}{{ total_cogs|floatformat:2 }}</span>
         </div>
         <div class="row">
             <span class="muted">{% trans "Direct Expenses" %}</span>
-            <span class="muted">- ₹{{ total_expenses|floatformat:2 }}</span>
+            <span class="muted">- {{ business_settings.currency_symbol }}{{ total_expenses|floatformat:2 }}</span>
         </div>
         {% if wastage_cost > 0 %}
         <div class="row">
             <span class="muted">{% trans "Wastage Cost" %}</span>
-            <span class="muted">- ₹{{ wastage_cost|floatformat:2 }}</span>
+            <span class="muted">- {{ business_settings.currency_symbol }}{{ wastage_cost|floatformat:2 }}</span>
         </div>
         {% endif %}
         <div class="row" style="font-weight:900;border-top:2px solid var(--line);margin-top:4px;padding-top:10px;">
             <span>{% trans "Estimated Net Profit" %}</span>
-            <span style="color:{% if net_profit >= 0 %}var(--success, #16855b){% else %}var(--danger, #c63d3d){% endif %}; font-size:18px;">
-                ₹{{ net_profit|floatformat:2 }}
+            <span style="color:{% if net_profit >= 0 %}var(--success, #12734d){% else %}var(--danger, #b82e2e){% endif %}; font-size:18px;">
+                {{ business_settings.currency_symbol }}{{ net_profit|floatformat:2 }}
             </span>
         </div>
     </div>
@@ -112,7 +112,7 @@
                 </div>
                 <div style="text-align:right;">
                     <div><b>{{ item.quantity }} {% trans "sold" %}</b></div>
-                    <small class="muted">₹{{ item.revenue|floatformat:2 }}</small>
+                    <small class="muted">{{ business_settings.currency_symbol }}{{ item.revenue|floatformat:2 }}</small>
                 </div>
             </div>
             {% endfor %}
@@ -134,7 +134,7 @@
             <button type="button" id="copySummaryBtn" class="btn btn-primary" onclick="copySummaryText()">
                 📋 <span id="copySummaryLabel">{% trans "Copy summary" %}</span>
             </button>
-            <a id="whatsappShareBtn" href="{{ whatsapp_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="border-color:#25d366;color:#128c7e;font-weight:900;">
+            <a id="whatsappShareBtn" href="{{ whatsapp_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;">
                 <span style="font-size:17px;">💬</span> {% trans "Share via WhatsApp" %}
             </a>
         </div>

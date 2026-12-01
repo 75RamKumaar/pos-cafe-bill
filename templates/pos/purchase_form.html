@@ -14,7 +14,14 @@
   </div>
 </div>
 
-<form method="post" id="purchaseForm" style="display:grid; grid-template-columns:minmax(0, 1.8fr) minmax(300px, 1fr); gap:var(--space-5); align-items:start;">
+<style>
+@media (max-width: 900px) {
+  .purchase-layout-grid { grid-template-columns: 1fr !important; }
+  .purchase-summary-card { position: static !important; }
+}
+</style>
+
+<form method="post" id="purchaseForm" class="purchase-layout-grid" style="display:grid; grid-template-columns:minmax(0, 1.8fr) minmax(300px, 1fr); gap:var(--space-5); align-items:start;">
   {% csrf_token %}
 
   <div class="card">
@@ -29,8 +36,8 @@
           <tr>
             <th style="min-width:200px;">Stock Item *</th>
             <th style="width:120px;">Quantity *</th>
-            <th style="width:140px;">Unit Cost (₹) *</th>
-            <th style="width:120px;">Line Total (₹)</th>
+            <th style="width:140px;">Unit Cost ({{ business_settings.currency_symbol }}) *</th>
+            <th style="width:120px;">Line Total ({{ business_settings.currency_symbol }})</th>
             <th style="width:50px;"></th>
           </tr>
         </thead>
@@ -47,7 +54,7 @@
     </div>
   </div>
 
-  <div class="card" style="position:sticky; top:var(--space-4);">
+  <div class="card purchase-summary-card" style="position:sticky; top:var(--space-4);">
     <h3 style="margin-top:0;">2. Supplier & Payment</h3>
 
     <div class="field">
@@ -72,7 +79,7 @@
     </div>
 
     <div class="field">
-      <label class="field-label" for="{{ form.paid_amount.id_for_label }}">Paid Amount (₹)</label>
+      <label class="field-label" for="{{ form.paid_amount.id_for_label }}">Paid Amount ({{ business_settings.currency_symbol }})</label>
       {{ form.paid_amount }}
       {% if form.paid_amount.errors %}<div class="alert alert-error" style="margin-top:6px;">{{ form.paid_amount.errors|striptags }}</div>{% endif %}
       <div class="helptext">Leave 0 if purchased on credit / due. Any unpaid balance adds to supplier dues.</div>
@@ -102,15 +109,15 @@
     <div style="border-top:2px solid var(--line); padding-top:var(--space-3); margin-top:var(--space-4);">
       <div class="summary-line">
         <span class="muted">Items Total:</span>
-        <b id="summaryTotal" style="font-size:16px;">₹0.00</b>
+        <b id="summaryTotal" style="font-size:16px;">{{ business_settings.currency_symbol }}0.00</b>
       </div>
       <div class="summary-line">
         <span class="muted">Paid Amount:</span>
-        <span id="summaryPaid" style="font-weight:700; color:var(--success);">₹0.00</span>
+        <span id="summaryPaid" style="font-weight:700; color:var(--success);">{{ business_settings.currency_symbol }}0.00</span>
       </div>
       <div class="summary-line" style="font-size:17px; font-weight:900; margin-top:4px;">
         <span>Balance Due:</span>
-        <span id="summaryDue" style="color:var(--danger);">₹0.00</span>
+        <span id="summaryDue" style="color:var(--danger);">{{ business_settings.currency_symbol }}0.00</span>
       </div>
     </div>
 
@@ -136,41 +143,84 @@ const summaryTotal = document.getElementById('summaryTotal');
 const summaryPaid = document.getElementById('summaryPaid');
 const summaryDue = document.getElementById('summaryDue');
 
+const purchaseCurrency = '{{ business_settings.currency_symbol|default:"₹"|escapejs }}';
+
 function createRow(itemId = '', qty = '', cost = '') {
   const tr = document.createElement('tr');
   tr.className = 'line-row';
 
-  let optionsHtml = '<option value="">-- Select Stock Item --</option>';
+  const tdItem = document.createElement('td');
+  const selEl = document.createElement('select');
+  selEl.name = 'stock_item[]';
+  selEl.className = 'item-select';
+  selEl.required = true;
+  selEl.style.minWidth = '180px';
+  selEl.setAttribute('aria-label', 'Stock Item');
+  const blankOpt = document.createElement('option');
+  blankOpt.value = '';
+  blankOpt.textContent = '-- Select Stock Item --';
+  selEl.appendChild(blankOpt);
   stockItems.forEach(item => {
-    const sel = (String(item.id) === String(itemId)) ? 'selected' : '';
-    optionsHtml += `<option value="${item.id}" data-cost="${item.cost}" data-unit="${item.unit}" ${sel}>${item.name} (${item.unit})</option>`;
+    const opt = document.createElement('option');
+    opt.value = String(item.id);
+    opt.dataset.cost = item.cost;
+    opt.dataset.unit = item.unit;
+    opt.textContent = `${item.name} (${item.unit})`;
+    if (String(item.id) === String(itemId)) opt.selected = true;
+    selEl.appendChild(opt);
   });
+  tdItem.appendChild(selEl);
 
-  tr.innerHTML = `
-    <td>
-      <select name="stock_item[]" class="item-select" required style="min-width:180px;">
-        ${optionsHtml}
-      </select>
-    </td>
-    <td>
-      <input type="number" step="0.01" min="0.01" name="qty[]" class="qty-input" value="${qty}" placeholder="Qty" required style="width:100px;">
-    </td>
-    <td>
-      <input type="number" step="0.01" min="0.00" name="unit_cost[]" class="cost-input" value="${cost}" placeholder="₹ / unit" required style="width:110px;">
-    </td>
-    <td>
-      <span class="line-total-text" style="font-weight:700;">₹0.00</span>
-    </td>
-    <td style="text-align:center;">
-      <button type="button" class="btn btn-outline remove-row-btn" style="min-height:30px; height:30px; width:30px; padding:0; color:var(--danger); border-color:var(--danger-soft);">✕</button>
-    </td>
-  `;
+  const tdQty = document.createElement('td');
+  const qtyEl = document.createElement('input');
+  qtyEl.type = 'number';
+  qtyEl.step = '0.01';
+  qtyEl.min = '0.01';
+  qtyEl.name = 'qty[]';
+  qtyEl.className = 'qty-input';
+  qtyEl.value = qty;
+  qtyEl.placeholder = 'Qty';
+  qtyEl.required = true;
+  qtyEl.style.width = '100px';
+  qtyEl.setAttribute('aria-label', 'Quantity');
+  tdQty.appendChild(qtyEl);
 
-  const selEl = tr.querySelector('.item-select');
-  const qtyEl = tr.querySelector('.qty-input');
-  const costEl = tr.querySelector('.cost-input');
-  const totalEl = tr.querySelector('.line-total-text');
-  const rmBtn = tr.querySelector('.remove-row-btn');
+  const tdCost = document.createElement('td');
+  const costEl = document.createElement('input');
+  costEl.type = 'number';
+  costEl.step = '0.01';
+  costEl.min = '0.00';
+  costEl.name = 'unit_cost[]';
+  costEl.className = 'cost-input';
+  costEl.value = cost;
+  costEl.placeholder = `${purchaseCurrency} / unit`;
+  costEl.required = true;
+  costEl.style.width = '110px';
+  costEl.setAttribute('aria-label', 'Unit Cost');
+  tdCost.appendChild(costEl);
+
+  const tdTotal = document.createElement('td');
+  const totalEl = document.createElement('span');
+  totalEl.className = 'line-total-text';
+  totalEl.style.fontWeight = '700';
+  totalEl.textContent = `${purchaseCurrency}0.00`;
+  tdTotal.appendChild(totalEl);
+
+  const tdRm = document.createElement('td');
+  tdRm.style.textAlign = 'center';
+  const rmBtn = document.createElement('button');
+  rmBtn.type = 'button';
+  rmBtn.className = 'btn btn-outline remove-row-btn';
+  rmBtn.style.cssText = 'min-height:30px; height:30px; width:30px; padding:0; color:var(--danger); border-color:var(--danger-soft);';
+  rmBtn.setAttribute('aria-label', 'Remove item line');
+  rmBtn.textContent = '✕';
+  tdRm.appendChild(rmBtn);
+
+  tr.appendChild(tdItem);
+  tr.appendChild(tdQty);
+  tr.appendChild(tdCost);
+  tr.appendChild(tdTotal);
+  tr.appendChild(tdRm);
 
   selEl.addEventListener('change', () => {
     const opt = selEl.selectedOptions[0];
@@ -202,19 +252,19 @@ function recalculate() {
     const q = parseFloat(row.querySelector('.qty-input').value) || 0;
     const c = parseFloat(row.querySelector('.cost-input').value) || 0;
     const rowTotal = q * c;
-    row.querySelector('.line-total-text').textContent = '₹' + rowTotal.toFixed(2);
+    row.querySelector('.line-total-text').textContent = purchaseCurrency + rowTotal.toFixed(2);
     total += rowTotal;
   });
 
-  summaryTotal.textContent = '₹' + total.toFixed(2);
+  summaryTotal.textContent = purchaseCurrency + total.toFixed(2);
 
   // If paidInput is empty or default, suggest total if paid method is cash/upi/card
   let paid = parseFloat(paidInput.value);
   if (isNaN(paid)) paid = 0;
 
-  summaryPaid.textContent = '₹' + paid.toFixed(2);
+  summaryPaid.textContent = purchaseCurrency + paid.toFixed(2);
   const due = Math.max(0, total - paid);
-  summaryDue.textContent = '₹' + due.toFixed(2);
+  summaryDue.textContent = purchaseCurrency + due.toFixed(2);
 }
 
 function updateDrawerVisibility() {

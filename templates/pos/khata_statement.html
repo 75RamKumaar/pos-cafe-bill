@@ -31,6 +31,15 @@
 .text-right { text-align: right; }
 .text-center { text-align: center; }
 
+@media (max-width: 720px) {
+    .statement-card { padding: 16px; }
+    .statement-header { flex-direction: column; gap: 12px; }
+    .statement-meta { text-align: left; }
+    .customer-section { grid-template-columns: 1fr; gap: 14px; }
+    .customer-info.text-right { text-align: left; }
+    .ageing-boxes { grid-template-columns: repeat(2, 1fr); }
+}
+
 @media print {
     body { background: #fff !important; }
     .sidebar, .topbar, .site-header, .page-head, .btn-print-group { display: none !important; }
@@ -51,10 +60,10 @@
 <div class="statement-card">
     <div class="statement-header">
         <div class="shop-brand">
-            <h2>{{ business_settings.name|default:"Cafe POS" }}</h2>
+            <h2>{{ business_settings.business_name|default:"Cafe POS" }}</h2>
             {% if business_settings.address %}<p>{{ business_settings.address }}</p>{% endif %}
             {% if business_settings.phone %}<p>Phone: {{ business_settings.phone }}</p>{% endif %}
-            {% if business_settings.gstin %}<p>GSTIN: {{ business_settings.gstin }}</p>{% endif %}
+            {% if business_settings.tax_number %}<p>GSTIN / Tax ID: {{ business_settings.tax_number }}</p>{% endif %}
         </div>
         <div class="statement-meta">
             <h1>Account Statement</h1>
@@ -73,11 +82,11 @@
         </div>
         <div class="customer-info text-right">
             <h4>Account Summary</h4>
-            <p>Credit Limit: <b>{% if customer.credit_limit is not None %}₹{{ customer.credit_limit|floatformat:2 }}{% else %}No Limit{% endif %}</b></p>
+            <p>Credit Limit: <b>{% if customer.credit_limit is not None %}{{ business_settings.currency_symbol }}{{ customer.credit_limit|floatformat:2 }}{% else %}No Limit{% endif %}</b></p>
             <p style="font-size:18px;margin-top:8px;">
-                Outstanding Balance: 
-                <b style="color:{% if final_balance > 0 %}#dc2626{% else %}#16a34a{% endif %};">
-                    ₹{{ final_balance|floatformat:2 }}
+                {% if final_balance < 0 %}Advance Balance:{% else %}Outstanding Balance:{% endif %}
+                <b style="color:{% if final_balance > 0 %}#b82e2e{% else %}#12734d{% endif %};">
+                    {{ business_settings.currency_symbol }}{{ final_balance|floatformat:2 }}
                 </b>
             </p>
         </div>
@@ -88,29 +97,29 @@
         <div class="ageing-boxes">
             <div class="ageing-box">
                 <span>0-30 Days</span>
-                <b style="color:#15803d;">₹{{ ageing.b_0_30|floatformat:2 }}</b>
+                <b style="color:#15803d;">{{ business_settings.currency_symbol }}{{ ageing.b_0_30|floatformat:2 }}</b>
             </div>
             <div class="ageing-box">
                 <span>31-60 Days</span>
-                <b style="color:#854d0e;">₹{{ ageing.b_31_60|floatformat:2 }}</b>
+                <b style="color:#854d0e;">{{ business_settings.currency_symbol }}{{ ageing.b_31_60|floatformat:2 }}</b>
             </div>
             <div class="ageing-box">
                 <span>61-90 Days</span>
-                <b style="color:#c2410c;">₹{{ ageing.b_61_90|floatformat:2 }}</b>
+                <b style="color:#c2410c;">{{ business_settings.currency_symbol }}{{ ageing.b_61_90|floatformat:2 }}</b>
             </div>
             <div class="ageing-box">
                 <span>90+ Days</span>
-                <b style="color:#b91c1c;">₹{{ ageing.b_90_plus|floatformat:2 }}</b>
+                <b style="color:#b91c1c;">{{ business_settings.currency_symbol }}{{ ageing.b_90_plus|floatformat:2 }}</b>
             </div>
             <div class="ageing-box total">
                 <span>Total Balance</span>
-                <b>₹{{ ageing.total|floatformat:2 }}</b>
+                <b>{{ business_settings.currency_symbol }}{{ ageing.total|floatformat:2 }}</b>
             </div>
         </div>
     </div>
 
     <h3 style="margin:24px 0 8px;font-size:16px;font-weight:900;">Transaction Ledger</h3>
-    <table class="ledger-table">
+    <div class="table-wrap"><table class="ledger-table">
         <thead>
             <tr>
                 <th style="width:110px;">Date</th>
@@ -132,13 +141,13 @@
                 <td>{{ row.method|default:"-" }}</td>
                 <td>{{ row.note|default:"-" }}</td>
                 <td class="text-right">
-                    {% if row.debit > 0 %}₹{{ row.debit|floatformat:2 }}{% else %}-{% endif %}
+                    {% if row.debit > 0 %}{{ business_settings.currency_symbol }}{{ row.debit|floatformat:2 }}{% else %}-{% endif %}
                 </td>
                 <td class="text-right">
-                    {% if row.credit > 0 %}₹{{ row.credit|floatformat:2 }}{% else %}-{% endif %}
+                    {% if row.credit > 0 %}{{ business_settings.currency_symbol }}{{ row.credit|floatformat:2 }}{% else %}-{% endif %}
                 </td>
                 <td class="text-right">
-                    <b>₹{{ row.running_balance|floatformat:2 }}</b>
+                    <b>{{ business_settings.currency_symbol }}{{ row.running_balance|floatformat:2 }}</b>
                 </td>
             </tr>
             {% empty %}
@@ -150,15 +159,15 @@
         <tfoot>
             <tr style="background:#f8fafc;font-weight:900;font-size:14px;">
                 <td colspan="6" class="text-right" style="padding:12px;">Closing Balance Due:</td>
-                <td class="text-right" style="padding:12px;color:{% if final_balance > 0 %}#dc2626{% else %}#16a34a{% endif %};">
-                    ₹{{ final_balance|floatformat:2 }}
+                <td class="text-right" style="padding:12px;color:{% if final_balance > 0 %}#b82e2e{% else %}#12734d{% endif %};">
+                    {{ business_settings.currency_symbol }}{{ final_balance|floatformat:2 }}
                 </td>
             </tr>
         </tfoot>
-    </table>
+    </table></div>
 
-    <div style="margin-top:36px;padding-top:16px;border-top:1px dashed #cbd5e1;display:flex;justify-content:space-between;color:#64748b;font-size:12px;">
-        <div>Generated by {{ business_settings.name|default:"Cafe POS" }}</div>
+    <div style="margin-top:36px;padding-top:16px;border-top:1px dashed #cbd5e1;display:flex;justify-content:space-between;color:#5b6570;font-size:12px;">
+        <div>Generated by {{ business_settings.business_name|default:"Cafe POS" }}</div>
         <div>Thank you for your business!</div>
     </div>
 </div>

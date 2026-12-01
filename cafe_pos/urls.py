@@ -233,9 +233,8 @@ urlpatterns = [
     path("", include("pos.urls")),
 ]
 
-# Serve uploaded media files only when DEBUG is True.
-# In production, serve media through a reverse proxy (e.g. Nginx or Caddy).
-if settings.DEBUG:
+# Serve uploaded media files locally (including Waitress deployments where DEBUG=False).
+if settings.DEBUG or getattr(settings, "SERVE_MEDIA", False):
     urlpatterns += [
         re_path(r"^media/(?P<path>.*)$", serve, {"document_root": settings.MEDIA_ROOT}),
     ]

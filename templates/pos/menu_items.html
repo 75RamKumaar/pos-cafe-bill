@@ -34,7 +34,7 @@
         <a class="btn btn-soft" href="{% url 'menu_items_export_csv' %}">&#x21E9; Export CSV</a>
         <button type="button" class="btn btn-soft" onclick="openModal('importModal')">&#x21E7; Import CSV</button>
         <button type="button" class="btn btn-soft" onclick="openModal('categoryRenameModal')">&#x270E; Rename Category</button>
-        <button type="button" class="btn btn-soft" id="bulkPriceBtn" onclick="openBulkPriceModal()">&#x20B9; Bulk Price Edit</button>
+        <button type="button" class="btn btn-soft" id="bulkPriceBtn" onclick="openBulkPriceModal()">{{ business_settings.currency_symbol }} Bulk Price Edit</button>
     </div>
 </div>
 
@@ -44,7 +44,7 @@
         <select name="category" aria-label="Filter by category">
             <option value="">All categories</option>
             {% for category in categories %}
-            <option value="{{ category }}"{% if category == selected_category %} selected{% endif %}>{{ category }}</option>
+            <option value="{{ category }}"{% if category|lower == selected_category|lower %} selected{% endif %}>{{ category }}</option>
             {% endfor %}
         </select>
         <button type="submit" class="btn-primary">Filter</button>
@@ -109,8 +109,9 @@
                         {% endif %}
                     </td>
                     <td>{{ item.category|default:"Uncategorized" }}</td>
+                    <td><b>{{ business_settings.currency_symbol }}{{ item.price|floatformat:2 }}</b></td>
                     <td class="muted">
-                        ₹{{ item.cost_price|floatformat:2 }}
+                        {{ business_settings.currency_symbol }}{{ item.cost_price|floatformat:2 }}
                         {% if item.has_recipe %}
                         <span class="pill pill-soft" style="font-size:10px;padding:1px 4px;background:#dcfce7;color:#166534;" title="Derived from ingredient recipe">Recipe</span>
                         {% endif %}
@@ -147,7 +148,7 @@
                             </form>
                             
                             {% if item.sold_count == 0 %}
-                            <form method="post" action="{% url 'menu_item_delete' item.id %}" style="display:inline;" onsubmit="return confirm('Permanently delete {{ item.name }}?');">
+                            <form method="post" action="{% url 'menu_item_delete' item.id %}" style="display:inline;" data-confirm="Permanently delete '{{ item.name }}'?" data-confirm-title="Delete menu item?" data-confirm-ok="Delete">
                                 {% csrf_token %}
                                 <button type="submit" class="btn-danger" style="min-height:32px;padding:2px 8px;font-size:12px;">Delete</button>
                             </form>
@@ -188,7 +189,7 @@
                 {% for modifier in modifiers %}
                 <tr>
                     <td><b>{{ modifier.name }}</b></td>
-                    <td><b>{% if modifier.price_delta >= 0 %}+{% endif %}₹{{ modifier.price_delta|floatformat:2 }}</b></td>
+                    <td><b>{% if modifier.price_delta >= 0 %}+{% endif %}{{ business_settings.currency_symbol }}{{ modifier.price_delta|floatformat:2 }}</b></td>
                     <td>
                         {% if modifier.is_active %}
                         <span class="pill pill-success">Active</span>
@@ -200,7 +201,7 @@
                     <td>
                         <div class="actions">
                             <a class="btn btn-soft" href="{% url 'modifier_edit' modifier.id %}">Edit</a>
-                            <form method="post" action="{% url 'modifier_delete' modifier.id %}" onsubmit="return confirm('Delete this modifier?');">
+                            <form method="post" action="{% url 'modifier_delete' modifier.id %}" data-confirm="Delete modifier '{{ modifier.name }}'?" data-confirm-title="Delete modifier?" data-confirm-ok="Delete">
                                 {% csrf_token %}
                                 <button type="submit" class="btn-danger">Delete</button>
                             </form>
@@ -226,14 +227,14 @@
         
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0;">
             <div>
-                <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Change Type</label>
+                <label for="bulkChangeType" style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Change Type</label>
                 <select id="bulkChangeType" style="width:100%;padding:8px;border-radius:8px;border:1px solid #cbd5e1;">
                     <option value="percent">Percentage (%)</option>
-                    <option value="flat">Flat Amount (₹)</option>
+                    <option value="flat">Flat Amount ({{ business_settings.currency_symbol }})</option>
                 </select>
             </div>
             <div>
-                <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Change Value (+ / -)</label>
+                <label for="bulkChangeValue" style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Change Value (+ / -)</label>
                 <input type="text" id="bulkChangeValue" placeholder="e.g. 10 or -5" style="width:100%;padding:8px;border-radius:8px;border:1px solid #cbd5e1;">
             </div>
         </div>
@@ -243,7 +244,7 @@
             <button type="button" class="btn btn-outline" onclick="closeModal('bulkPriceModal')">Cancel</button>
         </div>
 
-        <div id="bulkError" style="display:none;color:#dc2626;background:#fee2e2;padding:8px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;"></div>
+        <div id="bulkError" style="display:none;color:#b91c1c;background:#fee2e2;padding:8px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;"></div>
 
         <div id="bulkPreviewContainer" style="display:none;">
             <h4 style="margin:12px 0 6px;font-size:14px;">Price Preview</h4>
@@ -307,7 +308,7 @@
             <div style="margin:16px 0;">
                 <input type="file" id="csvFileInput" name="csv_file" accept=".csv" required style="width:100%;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc;">
             </div>
-            <div id="importError" style="display:none;color:#dc2626;background:#fee2e2;padding:8px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;"></div>
+            <div id="importError" style="display:none;color:#b91c1c;background:#fee2e2;padding:8px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;"></div>
             <div style="display:flex;gap:8px;">
                 <button type="submit" id="importSubmitBtn" class="btn btn-primary">Upload & Import</button>
                 <button type="button" class="btn btn-outline" onclick="closeModal('importModal')">Cancel</button>
@@ -453,9 +454,21 @@ function previewBulkPrices() {
         }
         const tbody = document.getElementById('bulkPreviewRows');
         tbody.innerHTML = '';
+        const currencySym = '{{ business_settings.currency_symbol|default:"₹"|escapejs }}';
         data.preview.forEach(row => {
             const tr = document.createElement('tr');
-            tr.innerHTML = `<td><b>${row.name}</b></td><td>₹${parseFloat(row.old_price).toFixed(2)}</td><td class="price-new">₹${parseFloat(row.new_price).toFixed(2)}</td>`;
+            const nameTd = document.createElement('td');
+            const nameB = document.createElement('b');
+            nameB.textContent = row.name;
+            nameTd.appendChild(nameB);
+            const oldTd = document.createElement('td');
+            oldTd.textContent = currencySym + parseFloat(row.old_price).toFixed(2);
+            const newTd = document.createElement('td');
+            newTd.className = 'price-new';
+            newTd.textContent = currencySym + parseFloat(row.new_price).toFixed(2);
+            tr.appendChild(nameTd);
+            tr.appendChild(oldTd);
+            tr.appendChild(newTd);
             tbody.appendChild(tr);
         });
         document.getElementById('bulkPreviewContainer').style.display = 'block';

@@ -19,3 +19,14 @@ def roles(request):
         "is_cashier": is_cashier,
         "role_name": role_name,
     }
+
+
+def business_settings(request):
+    from django.db import DatabaseError
+    from .models import BusinessSettings
+
+    try:
+        current = BusinessSettings.current()
+    except DatabaseError:
+        current = BusinessSettings()
+    return {"business_settings": current}

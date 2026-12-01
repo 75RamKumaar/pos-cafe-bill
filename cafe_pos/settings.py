@@ -54,6 +54,7 @@ TEMPLATES = [{
             "django.contrib.messages.context_processors.messages",
             "django.template.context_processors.i18n",
             "pos.context_processors.roles",
+            "pos.context_processors.business_settings",
         ],
         "builtins": [
             "pos.templatetags.pos_tags",
@@ -67,8 +68,9 @@ WSGI_APPLICATION = "cafe_pos.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": config("DJANGO_DB_PATH", default=str(BASE_DIR / "db.sqlite3")),
         "OPTIONS": {
+            "timeout": 20,
             "transaction_mode": "IMMEDIATE",
         },
     }
@@ -131,6 +133,7 @@ WHITENOISE_IMMUTABLE_FILE_TEST = whitenoise_immutable_test
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+SERVE_MEDIA = config("DJANGO_SERVE_MEDIA", default=True, cast=bool)
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 SESSION_COOKIE_HTTPONLY = True

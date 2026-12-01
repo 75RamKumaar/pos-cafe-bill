@@ -19,18 +19,18 @@
 <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: var(--space-5);">
   <div class="card stat">
     <div class="stat-label">Total Purchases</div>
-    <div class="stat-value">₹{{ total_purchase_amount|floatformat:2 }}</div>
+    <div class="stat-value">{{ business_settings.currency_symbol }}{{ total_purchase_amount|floatformat:2 }}</div>
     <div class="stat-note">Filtered purchase total</div>
   </div>
   <div class="card stat">
     <div class="stat-label">Total Paid</div>
-    <div class="stat-value" style="color:var(--success);">₹{{ total_paid_amount|floatformat:2 }}</div>
+    <div class="stat-value" style="color:var(--success);">{{ business_settings.currency_symbol }}{{ total_paid_amount|floatformat:2 }}</div>
     <div class="stat-note">Payments completed</div>
   </div>
   <div class="card stat">
     <div class="stat-label">Outstanding Dues</div>
     <div class="stat-value" style="color:{% if total_due_amount > 0 %}var(--danger){% else %}var(--ink){% endif %};">
-      ₹{{ total_due_amount|floatformat:2 }}
+      {{ business_settings.currency_symbol }}{{ total_due_amount|floatformat:2 }}
     </div>
     <div class="stat-note">Payable to suppliers</div>
   </div>
@@ -39,8 +39,8 @@
 <div class="card">
   <form method="get" action="{% url 'purchases' %}" class="actions" style="margin-bottom:var(--space-4); display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:flex-end;">
     <div>
-      <label class="field-label" style="margin-bottom:4px;">Supplier</label>
-      <select name="supplier" style="height:38px; min-width:180px;">
+      <label class="field-label" for="purchaseSupplierFilter" style="margin-bottom:4px;">Supplier</label>
+      <select id="purchaseSupplierFilter" name="supplier" style="height:38px; min-width:180px;">
         <option value="">All Suppliers</option>
         {% for s in suppliers %}
           <option value="{{ s.id }}" {% if selected_supplier == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
@@ -49,18 +49,18 @@
     </div>
 
     <div>
-      <label class="field-label" style="margin-bottom:4px;">From Date</label>
-      <input type="date" name="from_date" value="{{ from_date }}" style="height:38px;">
+      <label class="field-label" for="purchaseFromDate" style="margin-bottom:4px;">From Date</label>
+      <input id="purchaseFromDate" type="date" name="from_date" value="{{ from_date }}" style="height:38px;">
     </div>
 
     <div>
-      <label class="field-label" style="margin-bottom:4px;">To Date</label>
-      <input type="date" name="to_date" value="{{ to_date }}" style="height:38px;">
+      <label class="field-label" for="purchaseToDate" style="margin-bottom:4px;">To Date</label>
+      <input id="purchaseToDate" type="date" name="to_date" value="{{ to_date }}" style="height:38px;">
     </div>
 
     <div>
-      <label class="field-label" style="margin-bottom:4px;">Payment Method</label>
-      <select name="method" style="height:38px; min-width:140px;">
+      <label class="field-label" for="purchaseMethodFilter" style="margin-bottom:4px;">Payment Method</label>
+      <select id="purchaseMethodFilter" name="method" style="height:38px; min-width:140px;">
         <option value="">All Methods</option>
         <option value="CASH" {% if selected_method == "CASH" %}selected{% endif %}>Cash</option>
         <option value="UPI" {% if selected_method == "UPI" %}selected{% endif %}>UPI</option>
@@ -118,13 +118,13 @@
               {% endfor %}
             </div>
           </td>
-          <td><b>₹{{ p.total_amount|floatformat:2 }}</b></td>
-          <td style="color:var(--success);">₹{{ p.paid_amount|floatformat:2 }}</td>
+          <td><b>{{ business_settings.currency_symbol }}{{ p.total_amount|floatformat:2 }}</b></td>
+          <td style="color:var(--success);">{{ business_settings.currency_symbol }}{{ p.paid_amount|floatformat:2 }}</td>
           <td>
             {% if p.due_amount > 0 %}
-              <b style="color:var(--danger);">₹{{ p.due_amount|floatformat:2 }}</b>
+              <b style="color:var(--danger);">{{ business_settings.currency_symbol }}{{ p.due_amount|floatformat:2 }}</b>
             {% else %}
-              <span class="muted">₹0.00</span>
+              <span class="muted">{{ business_settings.currency_symbol }}0.00</span>
             {% endif %}
           </td>
           <td>

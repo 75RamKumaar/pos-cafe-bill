@@ -2,6 +2,19 @@ from django.apps import AppConfig
 from django.contrib.auth.signals import user_logged_in, user_login_failed, user_logged_out
 
 
+def configure_sqlite_connection(sender, connection, **kwargs):
+    if connection.vendor != "sqlite":
+        return
+    db_name = str(connection.settings_dict.get("NAME", ""))
+    is_memory = db_name == ":memory:" or "mode=memory" in db_name
+    with connection.cursor() as cursor:
+        cursor.execute("PRAGMA busy_timeout = 20000;")
+        cursor.execute("PRAGMA foreign_keys = ON;")
+        cursor.execute("PRAGMA synchronous = NORMAL;")
+        if not is_memory:
+            cursor.execute("PRAGMA journal_mode = WAL;")
+
+
 def handle_user_logged_in(sender, request, user, **kwargs):
     from pos.models import AuditLog
     from django.utils import translation
@@ -56,6 +69,12 @@ class PosConfig(AppConfig):
     name = "pos"
 
     def ready(self):
+        from django.db.backends.signals import connection_created
+
+        connection_created.connect(
+            configure_sqlite_connection,
+            dispatch_uid="pos_configure_sqlite_wal",
+        )
         user_logged_in.connect(handle_user_logged_in, dispatch_uid="pos_audit_user_logged_in")
         user_login_failed.connect(handle_user_login_failed, dispatch_uid="pos_audit_user_login_failed")
         user_logged_out.connect(handle_user_logged_out, dispatch_uid="pos_audit_user_logged_out")

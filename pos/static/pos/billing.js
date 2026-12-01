@@ -17,6 +17,11 @@ let toastTimer = null;
 let audioCtx = null;
 let feedbackEnabled = false;
 let currentOrderType = "Dine-in";
+let isSavingBill = false;
+
+function getCurrencySymbol() {
+    return (document.body && document.body.dataset && document.body.dataset.currencySymbol) || "₹";
+}
 
 function setOrderType(type) {
     currentOrderType = type;
@@ -172,8 +177,9 @@ function openModifierChooser(id) {
     const noteInput = document.getElementById("modifierItemNote");
     const container = document.getElementById("modifierChipsContainer");
 
+    const sym = getCurrencySymbol();
     if (title) title.textContent = product.name;
-    if (basePriceEl) basePriceEl.textContent = `Base: ₹${product.price.toFixed(2)}`;
+    if (basePriceEl) basePriceEl.textContent = `Base: ${sym}${product.price.toFixed(2)}`;
     if (noteInput) noteInput.value = "";
 
     if (container) {
@@ -184,8 +190,9 @@ function openModifierChooser(id) {
             btn.className = "modifier-chip";
             const deltaNum = parseFloat(mod.price_delta) || 0;
             const sign = deltaNum >= 0 ? "+" : "";
-            btn.textContent = `${mod.name} (${sign}₹${deltaNum.toFixed(2)})`;
+            btn.textContent = `${mod.name} (${sign}${sym}${deltaNum.toFixed(2)})`;
             btn.dataset.id = mod.id;
+            btn.setAttribute("aria-pressed", "false");
             btn.onclick = () => toggleModifierChip(btn, mod.id);
             container.appendChild(btn);
         });
@@ -201,10 +208,12 @@ function toggleModifierChip(btn, modId) {
     const idNum = Number(modId);
     if (selectedModifierIds.has(idNum)) {
         selectedModifierIds.delete(idNum);
-        btn.classList.remove("selected");
+        btn.classList.remove("selected", "active");
+        btn.setAttribute("aria-pressed", "false");
     } else {
         selectedModifierIds.add(idNum);
-        btn.classList.add("selected");
+        btn.classList.add("selected", "active");
+        btn.setAttribute("aria-pressed", "true");
     }
     updateModifierChooserTotal();
 }
@@ -219,7 +228,7 @@ function updateModifierChooserTotal() {
         }
     }
     const liveEl = document.getElementById("modifierChooserLiveTotal");
-    if (liveEl) liveEl.textContent = `₹${total.toFixed(2)}`;
+    if (liveEl) liveEl.textContent = `${getCurrencySymbol()}${total.toFixed(2)}`;
 }
 
 function closeModifierChooser() {
@@ -342,8 +351,19 @@ function setCartItemQuantity(keyOrId, targetQty) {
 function removeItem(keyOrId) {
     const item = findCartItem(keyOrId);
     if (item) {
+        const keys = [...cart.keys()];
+        const idx = keys.indexOf(item.key);
         cart.delete(item.key);
-        if (selectedCartId === item.key) selectedCartId = null;
+        if (selectedCartId === item.key) {
+            const remainingKeys = [...cart.keys()];
+            if (!remainingKeys.length) {
+                selectedCartId = null;
+            } else if (idx < remainingKeys.length) {
+                selectedCartId = remainingKeys[idx];
+            } else {
+                selectedCartId = remainingKeys[remainingKeys.length - 1];
+            }
+        }
         renderCart();
     }
 }
@@ -368,6 +388,7 @@ function clearCart() {
 
 function renderCart() {
     const cartEl = document.getElementById("cart");
+    const sym = getCurrencySymbol();
     let subtotal = 0;
     let count = 0;
     if (!cart.size) {
@@ -381,26 +402,27 @@ function renderCart() {
                 const modText = item.modifier_names && item.modifier_names.length
                     ? `+ ${item.modifier_names.join(', ')}`
                     : '';
-                return `<div class="cart-item">
+                const isSelected = item.key === selectedCartId;
+                return `<div class="cart-item${isSelected ? ' selected' : ''}" data-key="${escapeHtml(item.key)}">
                     <div style="flex:1;min-width:0">
                         <div class="cart-item-name">${escapeHtml(item.name)}</div>
                         ${modText ? `<div class="cart-item-modifiers">${escapeHtml(modText)}</div>` : ''}
                         ${item.note ? `<div class="cart-item-note">Note: ${escapeHtml(item.note)}</div>` : ''}
-                        <span class="cart-item-price">₹${item.price.toFixed(2)} each</span>
+                        <span class="cart-item-price">${escapeHtml(sym)}${item.price.toFixed(2)} each</span>
                         <div class="quantity-stepper">
-                            <button type="button" aria-label="Decrease ${escapeHtml(item.name)} quantity" onclick="changeQuantity('${escapeHtml(item.key)}', -1)">-</button>
-                            <input type="number" min="0.25" step="0.01" value="${item.quantity}" class="cart-qty-input" aria-label="Quantity for ${escapeHtml(item.name)}" onchange="updateQuantity('${escapeHtml(item.key)}', this.value)" onfocus="this.select()">
-                            <button type="button" aria-label="Increase ${escapeHtml(item.name)} quantity" onclick="changeQuantity('${escapeHtml(item.key)}', 1)">+</button>
-                            <button type="button" class="cart-remove" aria-label="Remove ${escapeHtml(item.name)} from cart" onclick="removeItem('${escapeHtml(item.key)}')">&#215;</button>
+                            <button type="button" aria-label="Decrease ${escapeHtml(item.name)} quantity" data-cart-action="dec" data-key="${escapeHtml(item.key)}">-</button>
+                            <input type="number" min="0.25" step="0.01" value="${item.quantity}" class="cart-qty-input" aria-label="Quantity for ${escapeHtml(item.name)}" data-cart-action="qty" data-key="${escapeHtml(item.key)}">
+                            <button type="button" aria-label="Increase ${escapeHtml(item.name)} quantity" data-cart-action="inc" data-key="${escapeHtml(item.key)}">+</button>
+                            <button type="button" class="cart-remove" aria-label="Remove ${escapeHtml(item.name)} from cart" data-cart-action="remove" data-key="${escapeHtml(item.key)}">&#215;</button>
                         </div>
                         <div class="quick-qty-chips">
-                            <button type="button" class="qty-chip" onclick="setCartItemQuantity('${escapeHtml(item.key)}', 2)">x2</button>
-                            <button type="button" class="qty-chip" onclick="setCartItemQuantity('${escapeHtml(item.key)}', 5)">x5</button>
-                            <button type="button" class="qty-chip" onclick="setCartItemQuantity('${escapeHtml(item.key)}', 10)">x10</button>
-                            <button type="button" class="qty-chip" onclick="setCartItemQuantity('${escapeHtml(item.key)}', 20)">x20</button>
+                            <button type="button" class="qty-chip" data-cart-action="chip" data-qty="2" data-key="${escapeHtml(item.key)}">x2</button>
+                            <button type="button" class="qty-chip" data-cart-action="chip" data-qty="5" data-key="${escapeHtml(item.key)}">x5</button>
+                            <button type="button" class="qty-chip" data-cart-action="chip" data-qty="10" data-key="${escapeHtml(item.key)}">x10</button>
+                            <button type="button" class="qty-chip" data-cart-action="chip" data-qty="20" data-key="${escapeHtml(item.key)}">x20</button>
                         </div>
                     </div>
-                    <div class="cart-item-total">₹${total.toFixed(2)}</div>
+                    <div class="cart-item-total">${escapeHtml(sym)}${total.toFixed(2)}</div>
                 </div>`;
             }).join("");
         }
@@ -410,6 +432,17 @@ function renderCart() {
     const discountEl = document.getElementById("discount");
     const discount = Math.max(0, Number(discountEl ? discountEl.value : 0) || 0);
     const total = Math.max(0, subtotal - discount);
+
+    const discountWarningEl = document.getElementById("discountWarning");
+    if (discountWarningEl) {
+        if (cart.size > 0 && discount > subtotal) {
+            discountWarningEl.textContent = `Discount (${sym}${discount.toFixed(2)}) exceeds subtotal (${sym}${subtotal.toFixed(2)}) — payable capped at ${sym}0.00.`;
+            discountWarningEl.hidden = false;
+        } else {
+            discountWarningEl.textContent = "";
+            discountWarningEl.hidden = true;
+        }
+    }
 
     const subtotalEl = document.getElementById("subtotal");
     if (subtotalEl) subtotalEl.textContent = subtotal.toFixed(2);
@@ -542,29 +575,30 @@ function getCurrentGrandTotal() {
 }
 
 function updateChangeDue() {
+    const sym = getCurrencySymbol();
     const total = getCurrentGrandTotal();
     const input = document.getElementById("tenderedAmount");
     const display = document.getElementById("changeDueDisplay");
     if (!display) return;
     const val = input ? input.value.trim() : "";
     if (!val) {
-        display.textContent = "₹0.00";
+        display.textContent = `${sym}0.00`;
         display.style.color = "var(--billing-ink)";
         return;
     }
     const num = parseFloat(val);
     if (isNaN(num)) {
-        display.textContent = "₹0.00";
+        display.textContent = `${sym}0.00`;
         display.style.color = "var(--billing-ink)";
         return;
     }
     const change = num - total;
     if (change >= 0) {
-        display.textContent = "₹" + change.toFixed(2);
-        display.style.color = "var(--billing-success, #198754)";
+        display.textContent = sym + change.toFixed(2);
+        display.style.color = "var(--billing-success, #15803D)";
     } else {
-        display.textContent = "₹0.00 (Short ₹" + Math.abs(change).toFixed(2) + ")";
-        display.style.color = "var(--billing-danger, #c63d3d)";
+        display.textContent = `${sym}0.00 (Short ${sym}${Math.abs(change).toFixed(2)})`;
+        display.style.color = "var(--billing-danger, #B91C1C)";
     }
 }
 
@@ -654,16 +688,17 @@ function updateSplitAmounts() {
     sum = Math.round(sum * 100) / 100;
     const remaining = Math.round((total - sum) * 100) / 100;
     const remainingEl = document.getElementById("splitRemaining");
+    const sym = getCurrencySymbol();
     if (remainingEl) {
         if (Math.abs(remaining) < 0.005) {
-            remainingEl.textContent = "₹0.00";
-            remainingEl.style.color = "var(--billing-success, #198754)";
+            remainingEl.textContent = `${sym}0.00`;
+            remainingEl.style.color = "var(--billing-success, #15803D)";
         } else if (remaining > 0) {
-            remainingEl.textContent = `₹${remaining.toFixed(2)}`;
-            remainingEl.style.color = "var(--billing-danger, #c63d3d)";
+            remainingEl.textContent = `${sym}${remaining.toFixed(2)}`;
+            remainingEl.style.color = "var(--billing-danger, #B91C1C)";
         } else {
-            remainingEl.textContent = `-₹${Math.abs(remaining).toFixed(2)}`;
-            remainingEl.style.color = "var(--billing-danger, #c63d3d)";
+            remainingEl.textContent = `-${sym}${Math.abs(remaining).toFixed(2)}`;
+            remainingEl.style.color = "var(--billing-danger, #B91C1C)";
         }
     }
     updateGenerateButtonState();
@@ -703,6 +738,7 @@ function updateBillingOnlineStatus() {
 }
 
 async function saveBill() {
+    if (isSavingBill) return;
     const error = document.getElementById("billingError");
     if (error) error.style.display = "none";
     if (!navigator.onLine) {
@@ -723,6 +759,7 @@ async function saveBill() {
     const isSplit = document.getElementById("splitPaymentToggle") && document.getElementById("splitPaymentToggle").checked;
     let payloadPayments = null;
     let paymentMethod = "";
+    const sym = getCurrencySymbol();
     if (isSplit) {
         const rows = document.querySelectorAll("#splitRowsContainer .split-row");
         const payments = [];
@@ -747,7 +784,7 @@ async function saveBill() {
         const diff = Math.round((grandTotal - totalSplit) * 100) / 100;
         if (Math.abs(diff) >= 0.005) {
             if (error) {
-                error.textContent = `Payment total must equal bill total (remaining: ₹${diff.toFixed(2)}).`;
+                error.textContent = `Payment total must equal bill total (remaining: ${sym}${diff.toFixed(2)}).`;
                 error.style.display = "block";
             }
             return;
@@ -772,11 +809,18 @@ async function saveBill() {
             return;
         }
     }
+    isSavingBill = true;
     const generateButton = document.getElementById("generateBillButton");
+    const originalButtonHtml = generateButton ? generateButton.innerHTML : "";
     if (generateButton) {
         generateButton.disabled = true;
         generateButton.classList.add("loading");
-        generateButton.textContent = "Generating bill...";
+        const mainText = generateButton.querySelector(".charge-main-text");
+        if (mainText) {
+            mainText.textContent = "Generating bill...";
+        } else {
+            generateButton.textContent = "Generating bill...";
+        }
     }
     const payload = {
         items: [...cart.values()].map(item => ({
@@ -815,6 +859,10 @@ async function saveBill() {
             },
             body: JSON.stringify(payload)
         });
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        if (!contentType.includes("application/json")) {
+            throw new Error(`Unexpected server response (${response.status}). Please refresh or log in again.`);
+        }
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Unable to generate this bill.");
         const tokenPart = data.token_number ? ` (Token #${data.token_number})` : "";
@@ -902,9 +950,12 @@ async function saveBill() {
             error.style.display = "block";
         }
     } finally {
+        isSavingBill = false;
         if (generateButton) {
             generateButton.classList.remove("loading");
-            generateButton.textContent = "Generate bill";
+            if (originalButtonHtml) {
+                generateButton.innerHTML = originalButtonHtml;
+            }
             updateGenerateButtonState();
         }
     }
@@ -925,12 +976,23 @@ function filterProducts() {
     const searchEl = document.getElementById("productSearch");
     const query = searchEl ? searchEl.value.trim().toLowerCase() : "";
     const activeTab = document.querySelector(".category-tab.active");
-    const category = activeTab ? activeTab.dataset.category : "all";
+    const category = activeTab ? (activeTab.dataset.category || "all").trim().toLowerCase() : "all";
     document.querySelectorAll(".billing-product").forEach((item) => {
-        const matchesCategory = category === "all" || item.dataset.category === category;
+        const itemCategory = (item.dataset.category || "").trim().toLowerCase();
+        const matchesCategory = category === "all" || itemCategory === category;
         const matchesQuery = !query || item.dataset.name.toLowerCase().includes(query);
         item.style.display = matchesCategory && matchesQuery ? "flex" : "none";
     });
+}
+
+function hasShortcutPrefix(prefix) {
+    if (!prefix) return false;
+    return Object.keys(shortcutProducts).some((k) => k.startsWith(prefix));
+}
+
+function hasLongerShortcutPrefix(prefix) {
+    if (!prefix) return false;
+    return Object.keys(shortcutProducts).some((k) => k.length > prefix.length && k.startsWith(prefix));
 }
 
 function clearShortcutBuffer() {
@@ -948,19 +1010,30 @@ function commitShortcut() {
 }
 
 function handleShortcutCharacter(character) {
+    if (shortcutTimer) {
+        clearTimeout(shortcutTimer);
+        shortcutTimer = null;
+    }
     const candidate = shortcutBuffer + character;
-    if (shortcutBuffer && shortcutProducts[candidate]) {
+    if (shortcutProducts[candidate]) {
         shortcutBuffer = candidate;
-        commitShortcut();
+        if (hasLongerShortcutPrefix(candidate)) {
+            shortcutTimer = setTimeout(commitShortcut, 500);
+        } else {
+            commitShortcut();
+        }
+        return;
+    }
+    if (hasLongerShortcutPrefix(candidate)) {
+        shortcutBuffer = candidate;
+        shortcutTimer = setTimeout(commitShortcut, 500);
         return;
     }
     if (shortcutBuffer && shortcutProducts[shortcutBuffer]) {
         commitShortcut();
-        shortcutBuffer = character;
-        shortcutTimer = setTimeout(commitShortcut, 500);
+        handleShortcutCharacter(character);
         return;
     }
-    if (shortcutBuffer) clearShortcutBuffer();
     shortcutBuffer = character;
     shortcutTimer = setTimeout(commitShortcut, 500);
 }
@@ -984,6 +1057,7 @@ async function fetchHeldOrders() {
             if (!orders.length) {
                 listContainer.innerHTML = '<div class="cart-empty" style="text-align:center;padding:40px 10px;">No held orders.<br><small class="muted">Hold an active bill to resume it later.</small></div>';
             } else {
+                const sym = getCurrencySymbol();
                 listContainer.innerHTML = "";
                 orders.forEach(order => {
                     const card = document.createElement("div");
@@ -991,7 +1065,7 @@ async function fetchHeldOrders() {
                     card.innerHTML = `
                         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
                             <strong style="font-size:16px;">${escapeHtml(order.label || "Order #" + order.id)}</strong>
-                            <span style="font-size:16px;font-weight:900;color:var(--billing-coral);">₹${order.total}</span>
+                            <span style="font-size:16px;font-weight:900;color:var(--billing-coral);">${escapeHtml(sym)}${escapeHtml(order.total)}</span>
                         </div>
                         <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--billing-muted);margin-bottom:8px;">
                             <span>${order.item_count} items</span>
@@ -999,8 +1073,8 @@ async function fetchHeldOrders() {
                         </div>
                         ${order.customer_name ? `<div style="font-size:12px;margin-bottom:10px;font-weight:700;">Customer: ${escapeHtml(order.customer_name)}</div>` : ''}
                         <div style="display:flex;gap:8px;">
-                            <button type="button" class="btn btn-primary" style="flex:1;min-height:44px;font-size:13px;font-weight:800;" onclick="recallHeldOrder(${order.id})">Recall</button>
-                            <button type="button" class="btn btn-outline" style="min-height:44px;padding:0 12px;font-size:13px;font-weight:800;color:var(--billing-danger);border-color:var(--billing-danger);" onclick="discardHeldOrder(${order.id})">Discard</button>
+                            <button type="button" class="btn btn-primary" style="flex:1;min-height:44px;font-size:13px;font-weight:800;" onclick="recallHeldOrder(${Number(order.id)})">Recall</button>
+                            <button type="button" class="btn btn-outline" style="min-height:44px;padding:0 12px;font-size:13px;font-weight:800;color:var(--billing-danger);border-color:var(--billing-danger);" onclick="discardHeldOrder(${Number(order.id)})">Discard</button>
                         </div>
                     `;
                     listContainer.appendChild(card);
@@ -1077,14 +1151,19 @@ async function recallHeldOrder(orderId) {
     const hasItems = cart.size > 0;
     let replace = false;
     if (hasItems) {
-        if (!confirm("Your current cart has items. Replace it with the held order?")) {
+        const msg = "Your current cart has items. Replace it with the held order?";
+        const accepted = window.posConfirmAction
+            ? await window.posConfirmAction(msg, "Replace current cart?", "Replace cart", "btn-primary")
+            : window.confirm(msg);
+        if (!accepted) {
             return;
         }
         replace = true;
     }
 
+    const heldBaseUrl = getHeldListUrl().replace(/\/?$/, "/");
     try {
-        const response = await fetch(`/pos/billing/held/${orderId}/recall/`, {
+        const response = await fetch(`${heldBaseUrl}${orderId}/recall/`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -1110,7 +1189,18 @@ async function recallHeldOrder(orderId) {
                     category: ""
                 };
                 const qty = parseFloat(item.quantity) || 1;
-                cart.set(String(item.id), { ...prod, quantity: qty });
+                const itemKey = String(item.id);
+                cart.set(itemKey, {
+                    ...prod,
+                    key: itemKey,
+                    effectivePrice: prod.price,
+                    quantity: qty,
+                    modifiers: [],
+                    modifier_ids: [],
+                    modifier_names: [],
+                    note: item.note || ""
+                });
+                selectedCartId = itemKey;
             }
         }
 
@@ -1133,10 +1223,15 @@ async function recallHeldOrder(orderId) {
 }
 
 async function discardHeldOrder(orderId) {
-    if (!confirm("Are you sure you want to discard this held order?")) return;
+    const msg = "Are you sure you want to discard this held order?";
+    const accepted = window.posConfirmAction
+        ? await window.posConfirmAction(msg, "Discard held order?", "Discard", "btn-danger")
+        : window.confirm(msg);
+    if (!accepted) return;
 
+    const heldBaseUrl = getHeldListUrl().replace(/\/?$/, "/");
     try {
-        const response = await fetch(`/pos/billing/held/${orderId}/discard/`, {
+        const response = await fetch(`${heldBaseUrl}${orderId}/discard/`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -1264,6 +1359,49 @@ function initBillingPage() {
         radio.addEventListener("change", updatePaymentMethodUI);
     });
 
+    const cartEl = document.getElementById("cart");
+    if (cartEl) {
+        cartEl.addEventListener("click", (event) => {
+            const actionBtn = event.target.closest("[data-cart-action]");
+            if (actionBtn) {
+                const action = actionBtn.dataset.cartAction;
+                const key = actionBtn.dataset.key;
+                if (!key) return;
+                if (action === "dec") {
+                    changeQuantity(key, -1);
+                    return;
+                }
+                if (action === "inc") {
+                    changeQuantity(key, 1);
+                    return;
+                }
+                if (action === "remove") {
+                    removeItem(key);
+                    return;
+                }
+                if (action === "chip") {
+                    setCartItemQuantity(key, actionBtn.dataset.qty);
+                    return;
+                }
+                if (action === "qty") {
+                    actionBtn.select();
+                    return;
+                }
+            }
+            const cardEl = event.target.closest(".cart-item[data-key]");
+            if (cardEl && cardEl.dataset.key) {
+                selectedCartId = cardEl.dataset.key;
+                renderCart();
+            }
+        });
+        cartEl.addEventListener("change", (event) => {
+            const qtyInput = event.target.closest("input[data-cart-action='qty']");
+            if (qtyInput && qtyInput.dataset.key) {
+                updateQuantity(qtyInput.dataset.key, qtyInput.value);
+            }
+        });
+    }
+
     document.body.classList.add("pos-billing-mode");
     initFeedback();
     updatePaymentMethodUI();
@@ -1318,14 +1456,23 @@ document.addEventListener("keydown", (event) => {
     }
 
     const target = event.target;
-    const isInput = target.matches("input, textarea, select, [contenteditable='true']");
+    const isInput = Boolean(target && typeof target.matches === "function" && target.matches("input, textarea, select, [contenteditable='true']"));
+    const isInteractiveControl = Boolean(target && typeof target.matches === "function" && target.matches("button, a, summary, [role='button'], [role='tab']"));
+    const hasOpenDialog = Boolean(document.querySelector("dialog[open]") || (target && typeof target.closest === "function" && target.closest("dialog[open]")));
 
     if (event.key === "Enter") {
-        // Allow normal Enter handling in shortcut code and customer search inputs
-        if (target.id === "shortcutInput" || target.id === "customerSearch") {
+        // Allow normal Enter handling in shortcut code, customer search, interactive controls, and open dialogs
+        if (hasOpenDialog || isInteractiveControl) {
+            return;
+        }
+        if (target && (target.id === "shortcutInput" || target.id === "customerSearch")) {
             return;
         }
         if (!isInput || event.ctrlKey) {
+            const generateBtn = document.getElementById("generateBillButton");
+            if (isSavingBill || (generateBtn && generateBtn.disabled)) {
+                return;
+            }
             event.preventDefault();
             saveBill();
             return;
@@ -1334,34 +1481,28 @@ document.addEventListener("keydown", (event) => {
 
     if (isInput) return;
 
-    // Number keys 1-4 for instant one-tap payment method selection
-    if (event.key === "1") {
-        setPaymentMethodByCode("CASH");
-        return;
-    }
-    if (event.key === "2") {
-        setPaymentMethodByCode("UPI");
-        return;
-    }
-    if (event.key === "3") {
-        setPaymentMethodByCode("CARD");
-        return;
-    }
-    if (event.key === "4") {
-        setPaymentMethodByCode("KHATA");
-        return;
+    if (event.metaKey || event.altKey || event.ctrlKey) return;
+
+    // Number keys 1-4 select payment method unless a shortcut sequence is in progress or uses that digit
+    if (!shortcutBuffer) {
+        if (event.key === "1" && !hasShortcutPrefix("1")) {
+            setPaymentMethodByCode("CASH");
+            return;
+        }
+        if (event.key === "2" && !hasShortcutPrefix("2")) {
+            setPaymentMethodByCode("UPI");
+            return;
+        }
+        if (event.key === "3" && !hasShortcutPrefix("3")) {
+            setPaymentMethodByCode("CARD");
+            return;
+        }
+        if (event.key === "4" && !hasShortcutPrefix("4")) {
+            setPaymentMethodByCode("KHATA");
+            return;
+        }
     }
 
-    if (event.ctrlKey && /^[a-zA-Z0-9]$/.test(event.key)) {
-        const product = shortcutProducts[event.key.toUpperCase()];
-        if (product) {
-            event.preventDefault();
-            addItem(product.id);
-            showShortcutFeedback(`Added ${product.name}`);
-        }
-        return;
-    }
-    if (event.metaKey || event.altKey) return;
     if (event.key === "Escape") {
         clearShortcutBuffer();
         toggleCartSheet(false);

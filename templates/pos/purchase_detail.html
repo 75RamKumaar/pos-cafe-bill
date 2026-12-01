@@ -15,7 +15,13 @@
   </div>
 </div>
 
-<div style="display:grid; grid-template-columns:minmax(0, 2fr) minmax(280px, 1fr); gap:var(--space-5); align-items:start;">
+<style>
+@media (max-width: 900px) {
+  .purchase-detail-grid { grid-template-columns: 1fr !important; }
+}
+</style>
+
+<div class="purchase-detail-grid" style="display:grid; grid-template-columns:minmax(0, 2fr) minmax(280px, 1fr); gap:var(--space-5); align-items:start;">
   <div class="card">
     <h3 style="margin-top:0;">Items Received</h3>
     <div class="table-wrap">
@@ -35,8 +41,8 @@
             <td><b>{{ line.stock_item.name }}</b></td>
             <td><span class="pill pill-muted">{{ line.stock_item.unit }}</span></td>
             <td><b style="font-size:15px;">{{ line.qty|floatformat:2 }}</b></td>
-            <td>₹{{ line.unit_cost|floatformat:2 }}</td>
-            <td style="text-align:right;"><b>₹{{ line.line_total|floatformat:2 }}</b></td>
+            <td>{{ business_settings.currency_symbol }}{{ line.unit_cost|floatformat:2 }}</td>
+            <td style="text-align:right;"><b>{{ business_settings.currency_symbol }}{{ line.line_total|floatformat:2 }}</b></td>
           </tr>
           {% endfor %}
         </tbody>
@@ -56,16 +62,16 @@
 
     <div class="summary-line">
       <span class="muted">Total Cost:</span>
-      <b style="font-size:16px;">₹{{ purchase.total_amount|floatformat:2 }}</b>
+      <b style="font-size:16px;">{{ business_settings.currency_symbol }}{{ purchase.total_amount|floatformat:2 }}</b>
     </div>
     <div class="summary-line">
       <span class="muted">Amount Paid:</span>
-      <b style="color:var(--success);">₹{{ purchase.paid_amount|floatformat:2 }}</b>
+      <b style="color:var(--success);">{{ business_settings.currency_symbol }}{{ purchase.paid_amount|floatformat:2 }}</b>
     </div>
     <div class="summary-line" style="font-size:18px; font-weight:900; border-top:1px solid var(--line); margin-top:8px; padding-top:8px;">
       <span>Due Amount:</span>
       <b style="color:{% if purchase.due_amount > 0 %}var(--danger){% else %}var(--ink){% endif %};">
-        ₹{{ purchase.due_amount|floatformat:2 }}
+        {{ business_settings.currency_symbol }}{{ purchase.due_amount|floatformat:2 }}
       </b>
     </div>
 
@@ -97,7 +103,7 @@
       <div class="summary-line">
         <span class="muted">Supplier Outstanding:</span>
         <b style="color:{% if purchase.supplier.outstanding_dues > 0 %}var(--danger){% else %}var(--success){% endif %};">
-          ₹{{ purchase.supplier.outstanding_dues|floatformat:2 }}
+          {{ business_settings.currency_symbol }}{{ purchase.supplier.outstanding_dues|floatformat:2 }}
         </b>
       </div>
       <div style="margin-top:var(--space-3);">
